@@ -1,6 +1,6 @@
 /**
  * Labores en campo · Sierra Viva — enlace entre las tablets y Google.
- * Va pegado a la hoja «Labores_campo_resultados» (OPERACION/01_produccion/01.06_labores).
+ * Va pegado a la hoja «2026-12-02_Labores_campo_resultados_v01» (OPERACION/01_produccion/01.06_labores).
  *
  *  GET  ?accion=listas&clave=…  → personas activas (solo nombre, cédula y si es líder), válvulas, plano de siembra y labores.
  *  POST {accion:'enviar', clave, dia} → agrega las filas y entregas del día. Si ya llegaron, no las repite.

@@ -3,12 +3,12 @@
 App para las tablets de los líderes: anotan cosecha (entregas por persona) y las demás labores (camas por persona) **sin internet**. Lo anotado se envía solo a la hoja de resultados cuando la tablet llega al wifi.
 
 - **App:** esta carpeta, publicada con GitHub Pages. No lleva datos de personas: nombres y cédulas llegan del script con la clave y quedan solo en la tablet.
-- **Script:** `apps-script/Codigo.gs`, pegado en la hoja `Labores_campo_resultados` (OPERACION/01_produccion/01.06_labores).
+- **Script:** `apps-script/Codigo.gs`, pegado en la hoja `2026-12-02_Labores_campo_resultados_v01` (OPERACION/01_produccion/01.06_labores).
 - **Listas que usa:** «Empleados final» (solo activos de Operativa y Producción: nombre, cédula, si es líder), «Plano_de_Siembra», «Labores» y el exporte de válvulas.
 
 ## 1. Activar el script (una vez, Pedro)
 
-1. Abrir la hoja **Labores_campo_resultados** → **Extensiones → Apps Script**.
+1. Abrir la hoja **2026-12-02_Labores_campo_resultados_v01** (https://docs.google.com/spreadsheets/d/1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8/edit) → **Extensiones → Apps Script**.
 2. Borrar lo que haya y pegar todo `apps-script/Codigo.gs`. Guardar.
 3. En **Configuración del proyecto** (engranaje): zona horaria **(GMT-05:00) Bogotá**.
 4. Elegir la función **configurar** → **Ejecutar** → autorizar con parango@calledfrut.co. En el **Registro de ejecución** aparece la **CLAVE** y cuántas personas, válvulas, labores y camas encontró.
