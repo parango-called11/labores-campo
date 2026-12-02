@@ -77,7 +77,8 @@ function listas_() {
     .map(r => ({
       n: (String(r['Nombre']) + ' ' + String(r['Apellido'])).replace(/\s+/g, ' ').trim().toUpperCase(),
       c: String(r['Cedula (ID)']).trim(),
-      l: /L[IÍ]DER/i.test(String(r['CARGO'])) ? 1 : 0,
+      // Líder: si el cargo lo dice o si está en el área «Lider / Produccion» (ej. Rubén Darío Castro figura como operario).
+      l: /L[IÍ]DER/i.test(String(r['CARGO'])) || /^L[IÍ]DER/i.test(String(r['AREA']).trim()) ? 1 : 0,
     }))
     .filter(p => p.n && p.c)
     .sort((a, b) => a.n.localeCompare(b.n));

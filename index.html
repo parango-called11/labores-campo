@@ -114,8 +114,9 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-02.3';
-const COSECHA='LR7I1ZUd5a4umFklm9cCs0';
+const VERSION='2026-12-02.4';
+const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
+const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
 /* Las listas (personas, válvulas, plano de siembra, labores) llegan del script de Google y se guardan en la tablet. El código no lleva datos de personas. */
 let VALVULAS=[],PLANO={},LABORES=[];
@@ -183,14 +184,14 @@ function cerrarGrupo(fin){
   D().val=null;guardar();render();
 }
 function entrega(p,q){
-  const t=abierto(p);if(!t||t.lab!==COSECHA||!q)return;
+  const t=abierto(p);if(!t||!conteo(t.lab)||!q)return;
   D().entregas.push({id:hex8(),t:t.id,q,ts:new Date().toISOString()});
   guardar();render();toast(corto(p)+' +'+q)
 }
 function moverA(p,lb,v,obs){
   const h=ahora(),t=abierto(p);if(t)t.fin=h<t.ini?t.ini:h;
   if(lb==='grupo'){const g=D().val;if(g)abrirTramo(p,g.lab,g.v,g.pres,h)}
-  else if(lb)abrirTramo(p,lb,v,lb===COSECHA?(D().val?.pres||'250'):'',h);
+  else if(lb)abrirTramo(p,lb,v,conteo(lb)?(D().val?.pres||'250'):'',h);
   const n=abierto(p);if(n&&obs)n.obs=obs;
   guardar();render()
 }
@@ -211,11 +212,11 @@ function vDia(){
   <div class="row"><button class="ok big" id="irCampo"${d.equipo.length?'':' disabled'}>Listo: ir al campo a abrir la labor</button></div>
   <p class="sub">Listas del ${esc(fechaCat())}: ${S.personas.length} personas, ${LABORES.length} labores, ${VALVULAS.length} válvulas.</p>`;
 }
-function cardCosecha(p,t){
+function cardCosecha(p,t,fuera){
   const es=D().entregas.filter(e=>e.t===t.id),full=LLENA[t.pres];
-  return `<div class="tot">${suma(t)} <span>clams de ${esc(t.pres)} en ${esc(vC(t.v))}</span></div>
+  return `<div class="tot">${suma(t)} <span>clams de ${esc(t.pres)} ${t.lab===EMPAQUE?'empacados':''}${t.v?' en '+esc(vC(t.v)):''}</span></div>
    <div class="chips">${es.map(e=>`<button class="chip${e.q===full?' full':''}" data-del="${e.id}" title="Quitar">${e.q}</button>`).join('')||'<span class="sub">Sin entregas</span>'}</div>
-   <div class="row"><button class="big lleno" data-q="${full}" data-p="${esc(p)}">+${full}</button><button class="big" data-otra="${esc(p)}">Otra</button></div>`;
+   <div class="row"><button class="big lleno" data-q="${full}" data-p="${esc(p)}">+${full}</button><button class="big" data-otra="${esc(p)}">Otra</button></div>${fuera?`<button data-pp="${esc(p)}">Cambiar a ${t.pres==='250'?'125':'250'} g</button>`:''}`;
 }
 function cardCamas(p,t){
   const m=medida(t),L=lab(t.lab),u=unidad(L.u);
@@ -227,16 +228,16 @@ function cardCamas(p,t){
 }
 function vCampo(){
   const d=D(),g=d.val;
-  const L=g?lab(g.lab):null,esC=g&&g.lab===COSECHA;
+  const L=g?lab(g.lab):null,esC=g&&conteo(g.lab);
   const head=g?`<div class="valbar"><div class="grow"><span class="sub">${esc(L.n)} desde ${esc(g.ini)}</span><br><b class="v">${g.v?esc(vC(g.v)):esc(L.n)}</b> ${esC?`<span class="pill">${esc(g.pres)} g</span>`:g.v?`<span class="pill">${esc(L.n)}</span>`:''}</div>
     ${esC?`<button id="pres">Cambiar a ${g.pres==='250'?'125':'250'}</button>`:''}<button class="ok big" id="cambiar">Cambiar de labor o válvula</button><button class="pri" id="cerrar">Cerrar</button></div>`
    :`<div class="valbar off"><div class="grow"><b class="v">Nada abierto</b><br><span class="sub">${d.equipo.length?'Abra la labor y la válvula para empezar.':'Primero marque el equipo en «Día y equipo».'}</span></div>
     <button class="ok big" id="abrir"${d.equipo.length?'':' disabled'}>Abrir labor y válvula</button></div>`;
   const cards=d.equipo.map(p=>{
     const t=abierto(p),fuera=t&&!enGrupo(t);
-    const clams=d.tramos.filter(x=>x.p===p&&x.lab===COSECHA).reduce((a,x)=>a+suma(x),0);
+    const clams=d.tramos.filter(x=>x.p===p&&conteo(x.lab)).reduce((a,x)=>a+suma(x),0);
     const body=!t?`<div class="sub">Sin labor abierta${clams?' · día '+clams+' clams':''}</div>`
-      :t.lab===COSECHA?cardCosecha(p,t):cardCamas(p,t);
+      :conteo(t.lab)?cardCosecha(p,t,fuera):cardCamas(p,t);
     const tag=fuera?`<div><span class="pill" style="background:var(--mute)">${esc(lab(t.lab).n)}${t.v?' · '+esc(vC(t.v)):''}</span> <span class="sub">desde ${esc(t.ini)}${t.obs?' · '+esc(t.obs):''}</span></div>`:'';
     return `<div class="pc${fuera?' otra':''}"><div class="nm">${esc(corto(p))}<small>${esc(p)}</small></div>${tag}${body}
      <button data-mov="${esc(p)}">${!t?'Asignar labor':fuera?'Volver al grupo / cambiar':'Mover a otra labor'}</button></div>`}).join('');
@@ -246,10 +247,10 @@ function vCampo(){
 function filas(){
   const d=D(),w=wd(d.fecha);
   return d.tramos.filter(t=>t.fin).map(t=>{
-    const esC=t.lab===COSECHA,q=esC?suma(t):0,h=horas(t),m=medida(t),L=lab(t.lab),u=unidad(L.u);
+    const esC=conteo(t.lab),q=esC?suma(t):0,h=horas(t),m=medida(t),L=lab(t.lab),u=unidad(L.u);
     const cant=esC?q:u==='plantas'?m.pl:u==='m'?m.mt:u==='m2'?m.m2:0;
     return {t,q,h,m,u:esC?'clams':t.camas.length?u:'',cant,
-      row:{uniqueid:t.id,Fecha:d.fecha,Valvula:t.v||'',Empleado:cedula(t.p),'Cantidad Cosechado':q,'Cantidad Empacado':0,Horas:h,
+      row:{uniqueid:t.id,Fecha:d.fecha,Valvula:t.v||'',Empleado:cedula(t.p),'Cantidad Cosechado':t.lab===COSECHA?q:0,'Cantidad Empacado':t.lab===EMPAQUE?q:0,Horas:h,
       Labor:t.lab,Observaciones:t.obs,'Hora Inicio':t.ini+':00','Hora Final':t.fin+':00',
       Presentacion:t.pres||'','Cantidad 250':t.pres==='250'?q:0,'Cantidad 125':t.pres==='125'?q:0,Camas:t.camas.join(' , '),
       'Dia de la Semana':DIAS[w],Metros:Math.round(m.mt*100)/100,plantas:m.pl,resumen:h?Math.round(m.pl/h*100)/100:0,
@@ -281,7 +282,7 @@ function vResumen(){
    <table><thead><tr><th>Persona</th><th>Labor</th><th>Válv.</th><th>Inicio</th><th>Fin</th><th>Horas</th><th>Detalle</th><th>Cantidad</th><th>Rend./h</th></tr></thead><tbody>
    ${rs.map(r=>`<tr><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
     <td><input type="time" data-ini="${r.t.id}" value="${esc(r.t.ini)}"></td><td><input type="time" data-fin="${r.t.id}" value="${esc(r.t.fin)}"></td>
-    <td class="n">${num(r.h)}</td><td>${r.t.lab===COSECHA?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
+    <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
     <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
    </tbody></table>
    <div class="row" style="margin-top:10px"><button class="pri" id="desc"${rs.length?'':' disabled'}>Descargar CSV</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV</button><button id="copiarJ">Copiar respaldo completo</button></div>
@@ -351,10 +352,10 @@ function render(){
 const dlg=$('#dlg');
 function labGrid(sel){
   const fr=FRECUENTES.map(labN).filter(Boolean);
-  const resto=LABORES.map(l=>l[0]).filter(id=>id!==COSECHA&&!fr.includes(id)).sort((a,b)=>lab(a).n.localeCompare(lab(b).n));
+  const resto=LABORES.map(l=>l[0]).filter(id=>!conteo(id)&&!fr.includes(id)).sort((a,b)=>lab(a).n.localeCompare(lab(b).n));
   return `<input id="blab" type="search" placeholder="Buscar labor" style="margin-bottom:6px">
    <div class="vgrid lgrid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));max-height:30vh">
-   ${[COSECHA,...fr,...resto].map(id=>`<button data-lb="${id}" data-n="${esc(lab(id).n.toUpperCase())}" aria-pressed="${id===sel}"${id===COSECHA?' class="ok"':''}>${esc(lab(id).n)}</button>`).join('')}</div>`;
+   ${[COSECHA,EMPAQUE,...fr,...resto].map(id=>`<button data-lb="${id}" data-n="${esc(lab(id).n.toUpperCase())}" aria-pressed="${id===sel}"${conteo(id)?' class="ok"':''}>${esc(lab(id).n)}</button>`).join('')}</div>`;
 }
 function dlgAbrir(ini){
   const g0=D().val;let lb=g0?.lab||COSECHA,sel=g0?.v||null,pres=g0?.pres||'250';
@@ -362,7 +363,7 @@ function dlgAbrir(ini){
     dlg.querySelectorAll('[data-lb]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.lb===lb)));
     dlg.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===sel)));
     dlg.querySelectorAll('[data-pr]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.pr===pres)));
-    dlg.querySelector('#presw').hidden=lb!==COSECHA;
+    dlg.querySelector('#presw').hidden=!conteo(lb);
     dlg.querySelector('#ok').disabled=lb===COSECHA&&!sel;
   };
   dlg.innerHTML=`<h3>Abrir labor</h3>${labGrid(lb)}
@@ -375,7 +376,7 @@ function dlgAbrir(ini){
     if(b.dataset.v)sel=sel===b.dataset.v?null:b.dataset.v;
     if(b.dataset.pr)pres=b.dataset.pr;
     if(b.id==='x')return dlg.close();
-    if(b.id==='ok'){dlg.close();return abrirGrupo(lb,sel,lb===COSECHA?pres:'',dlg.querySelector('#hi').value||ahora())}
+    if(b.id==='ok'){dlg.close();return abrirGrupo(lb,sel,conteo(lb)?pres:'',dlg.querySelector('#hi').value||ahora())}
     draw()};
   draw();dlg.showModal();
 }
@@ -444,6 +445,7 @@ document.addEventListener('click',async e=>{
   if(ds.tab){S.tab=ds.tab;guardar();render();scrollTo(0,0);return}
   if(ds.q)return entrega(ds.p,+ds.q);
   if(ds.otra)return dlgOtra(ds.otra);
+  if(ds.pp){const t=abierto(ds.pp),h=ahora();if(t){t.fin=h<t.ini?t.ini:h;abrirTramo(ds.pp,t.lab,t.v,t.pres==='250'?'125':'250',h);guardar();render()}return}
   if(ds.camas)return dlgCamas(ds.camas);
   if(ds.mov)return dlgMover(ds.mov);
   if(ds.del){if(b.dataset.arm){D().entregas=D().entregas.filter(x=>x.id!==ds.del);guardar();render();toast('Entrega quitada')}else{b.dataset.arm=1;b.textContent='¿Quitar '+b.textContent+'?';setTimeout(()=>{if(b.isConnected)render()},2500)}return}
