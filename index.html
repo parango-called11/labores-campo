@@ -114,7 +114,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-02.1';
+const VERSION='2026-12-02.2';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0';
 const LLENA={'250':27,'125':48};
 /* Las listas (personas, válvulas, plano de siembra, labores) llegan del script de Google y se guardan en la tablet. El código no lleva datos de personas. */
@@ -417,7 +417,7 @@ function dlgCamas(p){
   tot();dlg.showModal();
 }
 function dlgMover(p){
-  const t=abierto(p),g=D().val;let lb=null,v=g?.v||null;
+  const t=abierto(p),g=D().val;let lb=null,v=null;
   const draw=()=>{dlg.querySelectorAll('[data-lb]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.lb===lb)));
     dlg.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===v)));dlg.querySelector('#ok').disabled=!lb};
   dlg.innerHTML=`<h3>${esc(corto(p))}</h3><p class="sub">Lo que está haciendo se cierra a las ${ahora()} y lo nuevo empieza a esa hora.</p>
