@@ -114,7 +114,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-02.2';
+const VERSION='2026-12-02.3';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0';
 const LLENA={'250':27,'125':48};
 /* Las listas (personas, válvulas, plano de siembra, labores) llegan del script de Google y se guardan en la tablet. El código no lleva datos de personas. */
@@ -219,7 +219,8 @@ function cardCosecha(p,t){
 }
 function cardCamas(p,t){
   const m=medida(t),L=lab(t.lab),u=unidad(L.u);
-  if(!PLANO[t.v])return `<div class="sub">${esc(L.n)}${t.v?' · '+esc(vC(t.v)):''} desde ${esc(t.ini)}${t.obs?' · '+esc(t.obs):''}<br>Esta válvula no tiene camas en el plano.</div>`;
+  if(!t.v)return `<div class="sub">Se anotan solo las horas.</div>`;
+  if(!PLANO[t.v])return `<div class="sub">La válvula ${esc(vC(t.v))} no tiene camas en el plano: se anotan solo las horas.</div>`;
   return `<div class="tot">${t.camas.length} <span>camas en ${esc(vC(t.v))} · ${m.pl} plantas · ${num(m.mt)} m</span></div>
    <div class="chips">${t.camas.map(c=>`<span class="chip">${esc(c)}</span>`).join('')||'<span class="sub">Sin camas todavía</span>'}</div>
    <button class="big lleno" data-camas="${esc(p)}">Camas</button>`;
