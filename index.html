@@ -114,7 +114,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-02.4';
+const VERSION='2026-12-04.1';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -338,6 +338,9 @@ function vConfig(){
    <div><label for="ck">Clave</label><input id="ck" value="${esc(S.cfg.k)}" autocomplete="off"></div>
    <div><label for="ct">Nombre de esta tablet</label><input id="ct" value="${esc(S.cfg.tablet)}"></div></div>
    <div class="row" style="margin-top:10px"><button class="ok big" id="probar">Conectar y bajar listas</button></div><p id="cmsg"></p></div>
+  <div class="box warnbox"><b>Empezar de cero</b>
+   <p class="sub">Borra de esta tablet todo lo anotado: el día en curso, los días guardados y los que no se han enviado (${p.length}). Conserva la conexión y las listas. Úselo solo para quitar pruebas.</p>
+   <div class="row"><button class="warn" id="reset">Borrar todo lo anotado en esta tablet</button></div></div>
   <p class="sub">Versión ${VERSION}. Lo anotado queda guardado en esta tablet hasta que se envía.</p>`;
 }
 
@@ -463,6 +466,8 @@ document.addEventListener('click',async e=>{
       const d=D();S.salida.push({id:d.fecha+'_'+S.cfg.tablet+'_'+hex8(),fecha:d.fecha,lider:d.lider,tablet:S.cfg.tablet,version:VERSION,
         filas:filas().map(r=>r.row),entregas:d.entregas.map(e=>({id:e.id,tramo:e.t,cantidad:e.q,hora:e.ts})),enviado:null,error:''});
       S.archivo.push(d);if(S.archivo.length>30)S.archivo.shift();S.dia=nuevoDia(d);S.tab='dia';guardar();render();toast('Día guardado');enviar();return}
+    case 'reset':{if(!b.dataset.arm){b.dataset.arm=1;b.textContent='¿Seguro? Toque otra vez: no se puede deshacer';return}
+      S.dia=nuevoDia();S.dia.equipo=[];S.archivo=[];S.salida=[];guardar();render();toast('Tablet en cero');return}
     case 'probar':return probar();
     case 'enviarYa':return enviar(true);
   }
