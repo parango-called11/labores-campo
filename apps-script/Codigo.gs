@@ -118,9 +118,8 @@ function guardarDia_(dia) {
   const ss = SpreadsheetApp.getActive();
   const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hE = hoja_(ss, 'Entregas', COLUMNAS_ENTREGAS), hV = hoja_(ss, 'Envios', COLUMNAS_ENVIOS);
   const ahora = new Date();
-
-  const yaF = idsExistentes_(hF), yaE = idsExistentes_(hE);
-  const filas = dia.filas.filter(f => f.uniqueid && !yaF.has(String(f.uniqueid))).map(f => COLUMNAS_FILAS.map(c => {
+  const cEst = COLUMNAS_FILAS.indexOf('Estado AppSheet');
+  const fila = f => COLUMNAS_FILAS.map(c => {
     if (c === 'Fecha') return fecha_(f.Fecha);
     if (c === 'Tablet') return dia.tablet || '';
     if (c === 'Envio') return dia.id;
@@ -128,20 +127,52 @@ function guardarDia_(dia) {
     if (c === 'Estado AppSheet') return 'pendiente';
     const v = f[c];
     return v === undefined || v === null ? '' : v;
-  }));
-  const entregas = (dia.entregas || []).filter(x => x.id && !yaE.has(String(x.id)))
-    .map(x => [x.id, x.tramo, Number(x.cantidad) || 0, x.hora || '', dia.id, ahora]);
+  });
 
-  if (filas.length) {
+  // Filas que ya están: índice por uniqueid con su estado.
+  const nF = hF.getLastRow() - 1;
+  const previas = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues() : [];
+  const donde = {};
+  previas.forEach((r, i) => { donde[String(r[0])] = { i, estado: String(r[cEst]) }; });
+
+  const nuevas = [], tocados = new Set();
+  let actualizadas = 0, bloqueadas = 0;
+  dia.filas.forEach(f => {
+    if (!f.uniqueid) return;
+    const id = String(f.uniqueid), ya = donde[id];
+    if (!ya) { nuevas.push(fila(f)); tocados.add(id); return; }
+    if (!dia.reemplazar) return;
+    if (ya.estado !== 'pendiente') { bloqueadas++; return; }   // ya pasó a AppSheet: no se toca
+    hF.getRange(ya.i + 2, 1, 1, COLUMNAS_FILAS.length).setValues([fila(f)]);
+    actualizadas++; tocados.add(id);
+  });
+  if (nuevas.length) {
     const r0 = hF.getLastRow() + 1;
-    hF.getRange(r0, 1, filas.length, COLUMNAS_FILAS.length).setValues(filas);
-    hF.getRange(r0, COLUMNAS_FILAS.indexOf('Fecha') + 1, filas.length, 1).setNumberFormat('yyyy-mm-dd');
-    ['Hora Inicio', 'Hora Final', 'Camas', 'Valvula', 'Empleado', 'Labor', 'Entregas'].forEach(c =>
-      hF.getRange(r0, COLUMNAS_FILAS.indexOf(c) + 1, filas.length, 1).setNumberFormat('@'));
+    hF.getRange(r0, 1, nuevas.length, COLUMNAS_FILAS.length).setValues(nuevas);
   }
-  if (entregas.length) hE.getRange(hE.getLastRow() + 1, 1, entregas.length, COLUMNAS_ENTREGAS.length).setValues(entregas);
-  hV.appendRow([dia.id, fecha_(dia.fecha), dia.lider || '', dia.tablet || '', dia.version || '', dia.filas.length, filas.length, entregas.length, ahora]);
-  return { nuevas: filas.length, repetidas: dia.filas.length - filas.length, entregas: entregas.length };
+  if (nuevas.length || actualizadas) {
+    const n = hF.getLastRow() - 1;
+    hF.getRange(2, COLUMNAS_FILAS.indexOf('Fecha') + 1, n, 1).setNumberFormat('yyyy-mm-dd');
+  }
+
+  // Entregas: las de las filas nuevas o corregidas se reemplazan completas.
+  const llegan = (dia.entregas || []).filter(x => x.id && tocados.has(String(x.tramo)));
+  const nE = hE.getLastRow() - 1;
+  const prevE = nE > 0 ? hE.getRange(2, 1, nE, COLUMNAS_ENTREGAS.length).getValues() : [];
+  const quedan = prevE.filter(r => !tocados.has(String(r[1])));
+  const nuevasE = llegan.map(x => [x.id, x.tramo, Number(x.cantidad) || 0, x.hora ? new Date(x.hora) : '', dia.id, ahora]);
+  if (quedan.length !== prevE.length) {
+    if (nE > 0) hE.getRange(2, 1, nE, COLUMNAS_ENTREGAS.length).clearContent();
+    const todas = quedan.concat(nuevasE);
+    if (todas.length) hE.getRange(2, 1, todas.length, COLUMNAS_ENTREGAS.length).setValues(todas);
+  } else if (nuevasE.length) {
+    hE.getRange(hE.getLastRow() + 1, 1, nuevasE.length, COLUMNAS_ENTREGAS.length).setValues(nuevasE);
+  }
+  if (nuevasE.length) hE.getRange(2, 4, hE.getLastRow() - 1, 1).setNumberFormat('yyyy-mm-dd hh:mm');
+
+  hV.appendRow([dia.id, fecha_(dia.fecha), dia.lider || '', dia.tablet || '', dia.version || '', dia.filas.length,
+    nuevas.length + (actualizadas ? ' (+' + actualizadas + ' corregidas)' : '') + (bloqueadas ? ' (' + bloqueadas + ' ya en AppSheet)' : ''), nuevasE.length, ahora]);
+  return { nuevas: nuevas.length, actualizadas, bloqueadas, entregas: nuevasE.length };
 }
 
 /* ---------- utilidades ---------- */

@@ -119,7 +119,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-07.1';
+const VERSION='2026-12-09.1';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -154,7 +154,24 @@ function cargar(){
   const q=new URLSearchParams(location.search);
   if(q.get('u')&&q.get('k')){S.cfg.u=q.get('u');S.cfg.k=q.get('k');history.replaceState(null,'',location.pathname)}
   if(!S.cfg.tablet)S.cfg.tablet='T-'+hex8().slice(0,4).toUpperCase();
+  S.env=S.env||{};
+  fechasViejas();
   usarCat();if(!S.cat)S.tab='config';
+}
+/* Filas guardadas antes de que cada fila llevara su fecha: se toma del momento de los toques (+27/+48/Otra);
+   si no tiene toques, la de la fila anterior; las abiertas son del día en curso. Quedan marcadas para revisar. */
+function fechasViejas(){
+  const d=S.dia;if(!d)return;
+  const loc=ts=>{const x=new Date(ts);return isNaN(x)?null:x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate())};
+  const sin=d.tramos.filter(t=>!t.f);if(!sin.length)return;
+  for(const t of sin){
+    if(!t.fin){t.f=d.fecha;continue}
+    const ds=d.entregas.filter(e=>e.t===t.id&&e.ts).map(e=>loc(e.ts)).filter(Boolean).sort();
+    if(ds.length){t.f=ds[0];t.fr=1}
+  }
+  let ult=null;for(const t of d.tramos){if(t.f)ult=t.f;else if(ult){t.f=ult;t.fr=1}}
+  let sig=null;for(const t of [...d.tramos].reverse()){if(t.f&&!t.fr)sig=t.f;else if(t.f)sig=sig||t.f;else{t.f=sig||d.fecha;t.fr=1}}
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
 }
 function guardar(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('¡No se pudo guardar en la tablet!')}pintaSync()}
 const D=()=>S.dia;
@@ -172,12 +189,13 @@ function horas(t){
   if(!t.fin)return 0;
   const a=min(t.ini),b=min(t.fin);let m=b-a;
   if(a<=540&&540<b)m-=30;
-  if(D().almuerzo&&a<=720&&720<b)m-=30;
+  const al=(t.f||D().fecha)===D().fecha?D().almuerzo:[1,2,4].includes(wd(t.f));
+  if(al&&a<=720&&720<b)m-=30;
   return Math.max(0,Math.round(m/15)/4);
 }
 
 /* ---- acciones ---- */
-function abrirTramo(p,lb,v,pres,ini){D().tramos.push({id:hex8(),p,lab:lb,v,pres,ini,fin:null,obs:'',camas:[]})}
+function abrirTramo(p,lb,v,pres,ini){D().tramos.push({id:hex8(),p,lab:lb,v,pres,ini,fin:null,obs:'',camas:[],f:D().fecha})}
 function abrirGrupo(lb,v,pres,ini){
   D().val={lab:lb,v,pres,ini};
   for(const p of D().equipo){if(!abierto(p))abrirTramo(p,lb,v,pres,ini)}
@@ -186,7 +204,7 @@ function abrirGrupo(lb,v,pres,ini){
 function cerrarGrupo(fin){
   const g=D().val;
   for(const t of D().tramos)if(!t.fin&&t.lab===g.lab&&t.v===g.v){t.fin=fin<t.ini?t.ini:fin}
-  D().val=null;guardar();render();
+  D().val=null;guardar();render();setTimeout(()=>enviar(),500);
 }
 function entrega(p,q){
   const t=abierto(p);if(!t||!conteo(t.lab)||!q)return;
@@ -234,7 +252,7 @@ function cardCamas(p,t){
 function vCampo(){
   const d=D(),g=d.val;
   const L=g?lab(g.lab):null,esC=g&&conteo(g.lab);
-  const viejo=d.fecha!==hoy()?`<div class="viejo">Está pasando datos del ${esc(d.fecha)}. Revise la hora en cada cambio.</div>`:'';
+  const viejo=d.fecha!==hoy()?`<div class="viejo">La fecha del día es ${esc(d.fecha)}, no hoy. Si está pasando una planilla de ese día, revise la hora en cada cambio. <button id="aHoy" style="margin-left:8px">No, es hoy: cambiar a ${esc(hoy())}</button></div>`:'';
   const head=viejo+(g?`<div class="valbar"><div class="grow"><span class="sub">${esc(L.n)} desde</span> <button class="ini" id="corrIni" title="Corregir hora de inicio">${esc(g.ini)} ✎</button><br><b class="v">${g.v?esc(vC(g.v)):esc(L.n)}</b> ${esC?`<span class="pill">${esc(g.pres)} g</span>`:g.v?`<span class="pill">${esc(L.n)}</span>`:''}</div>
     ${esC?`<button id="pres">Cambiar a ${g.pres==='250'?'125':'250'}</button>`:''}<button class="ok big" id="cambiar">Cambiar de labor o válvula</button><button class="pri" id="cerrar">Cerrar</button></div>`
    :`<div class="valbar off"><div class="grow"><b class="v">Nada abierto</b><br><span class="sub">${d.equipo.length?'Abra la labor y la válvula para empezar.':'Primero marque el equipo en «Día y equipo».'}</span></div>
@@ -251,12 +269,12 @@ function vCampo(){
    `<p class="sub" style="margin-top:14px">Cosecha: «+${LLENA['250']}» y «+${LLENA['125']}» son canastillas llenas; «Otra» para las que salen antes. Otras labores: «Camas» para marcar las camas que hizo cada persona. Toque un número para quitarlo.</p>`;
 }
 function filas(){
-  const d=D(),w=wd(d.fecha);
-  return d.tramos.filter(t=>t.fin).map(t=>{
+  const d=D();
+  return d.tramos.filter(t=>t.fin).map(t=>{const f=t.f||d.fecha,w=wd(f);
     const esC=conteo(t.lab),q=esC?suma(t):0,h=horas(t),m=medida(t),L=lab(t.lab),u=unidad(L.u);
     const cant=esC?q:u==='plantas'?m.pl:u==='m'?m.mt:u==='m2'?m.m2:0;
     return {t,q,h,m,u:esC?'clams':t.camas.length?u:'',cant,
-      row:{uniqueid:t.id,Fecha:d.fecha,Valvula:t.v||'',Empleado:cedula(t.p),'Cantidad Cosechado':t.lab===COSECHA?q:0,'Cantidad Empacado':t.lab===EMPAQUE?q:0,Horas:h,
+      row:{uniqueid:t.id,Fecha:f,Valvula:t.v||'',Empleado:cedula(t.p),'Cantidad Cosechado':t.lab===COSECHA?q:0,'Cantidad Empacado':t.lab===EMPAQUE?q:0,Horas:h,
       Labor:t.lab,Observaciones:t.obs,'Hora Inicio':t.ini+':00','Hora Final':t.fin+':00',
       Presentacion:t.pres||'','Cantidad 250':t.pres==='250'?q:0,'Cantidad 125':t.pres==='125'?q:0,Camas:t.camas.join(' , '),
       'Dia de la Semana':DIAS[w],Metros:Math.round(m.mt*100)/100,plantas:m.pl,resumen:h?Math.round(m.pl/h*100)/100:0,
@@ -271,22 +289,24 @@ function csv(rs){
 }
 function vResumen(){
   const d=D(),rs=filas(),abiertos=d.tramos.filter(t=>!t.fin),meta=META[wd(d.fecha)];
-  const porP=d.equipo.map(p=>{const m=rs.filter(r=>r.t.p===p);return{p,h:m.reduce((a,r)=>a+r.h,0),q2:m.reduce((a,r)=>a+(r.t.pres==='250'?r.q:0),0),q1:m.reduce((a,r)=>a+(r.t.pres==='125'?r.q:0),0)}});
-  const porL={};rs.forEach(r=>{const k=lab(r.t.lab).n+(r.t.v?' · '+vC(r.t.v):'')+(r.t.pres?' · '+r.t.pres+' g':'');const o=porL[k]=porL[k]||{h:0,c:0,u:r.u,camas:0};o.h+=r.h;o.c+=r.cant;o.camas+=r.t.camas.length});
+  const viejas=rs.filter(r=>r.row.Fecha!==d.fecha),dv=[...new Set(viejas.map(r=>r.row.Fecha))].sort();
+  const porP=d.equipo.map(p=>{const m=rs.filter(r=>r.t.p===p&&r.row.Fecha===d.fecha);return{p,h:m.reduce((a,r)=>a+r.h,0),q2:m.reduce((a,r)=>a+(r.t.pres==='250'?r.q:0),0),q1:m.reduce((a,r)=>a+(r.t.pres==='125'?r.q:0),0)}});
+  const porL={};rs.forEach(r=>{const k=(r.row.Fecha!==d.fecha?r.row.Fecha+' · ':'')+lab(r.t.lab).n+(r.t.v?' · '+vC(r.t.v):'')+(r.t.pres?' · '+r.t.pres+' g':'');const o=porL[k]=porL[k]||{h:0,c:0,u:r.u,camas:0};o.h+=r.h;o.c+=r.cant;o.camas+=r.t.camas.length});
   return `<h2>Resumen del ${esc(d.fecha)} ${d.lider?'· '+esc(d.lider):''}</h2>
   ${abiertos.length?`<div class="box warnbox"><b>${abiertos.length} labor(es) siguen abiertas.</b> Cierre la labor o el día para que entren al resumen.
    <div class="row" style="margin-top:8px"><input type="time" id="hfin" value="${ahora()}" style="flex:0 0 9em"><button class="pri" id="cerrarDia">Cerrar todo el día a esta hora</button></div></div>`:''}
+  ${viejas.length?`<div class="box" style="border-color:var(--amb)"><b>${viejas.length} fila(s) de días anteriores</b> (${dv.map(esc).join(', ')}). Revise la fecha de cada una en «Filas para AppSheet»; las marcadas «revisar» se calcularon por la hora de los toques. Se envían solas con internet.</div>`:''}
   <div class="box scroll"><b>Por labor y válvula</b>
    <table><thead><tr><th>Labor</th><th>Horas</th><th>Camas</th><th>Cantidad</th><th>Rendimiento</th></tr></thead><tbody>
    ${Object.entries(porL).map(([k,o])=>`<tr><td>${esc(k)}</td><td class="n">${num(o.h)}</td><td class="n">${o.camas||''}</td><td class="n">${o.u?num(o.c)+' '+o.u:''}</td><td class="n">${o.u&&o.h?num(Math.round(o.c/o.h*10)/10)+' '+o.u+'/h':''}</td></tr>`).join('')||'<tr><td colspan="5" class="sub">Nada cerrado todavía</td></tr>'}
    </tbody></table></div>
-  <div class="box scroll"><b>Por persona</b> <span class="sub">— meta del día ${num(meta)} h</span>
+  <div class="box scroll"><b>Por persona</b> <span class="sub">— solo el ${esc(d.fecha)}, meta del día ${num(meta)} h</span>
    <table><thead><tr><th>Persona</th><th>Horas</th><th>Clams 250</th><th>Clams 125</th><th>Falta para la meta</th></tr></thead><tbody>
    ${porP.map(x=>`<tr><td>${esc(x.p)}</td><td class="n">${num(x.h)}</td><td class="n">${x.q2}</td><td class="n">${x.q1}</td><td class="n" style="color:${x.h<meta?'var(--rojo)':'var(--hoja)'}">${x.h<meta?num(meta-x.h)+' h':'ok'}</td></tr>`).join('')}
    </tbody></table></div>
   <div class="box scroll"><b>Filas para AppSheet</b> <span class="sub">— una por persona, labor, válvula y presentación. Las horas se pueden corregir.</span>
-   <table><thead><tr><th>Persona</th><th>Labor</th><th>Válv.</th><th>Inicio</th><th>Fin</th><th>Horas</th><th>Detalle</th><th>Cantidad</th><th>Rend./h</th></tr></thead><tbody>
-   ${rs.map(r=>`<tr><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
+   <table><thead><tr><th>Fecha</th><th>Persona</th><th>Labor</th><th>Válv.</th><th>Inicio</th><th>Fin</th><th>Horas</th><th>Detalle</th><th>Cantidad</th><th>Rend./h</th></tr></thead><tbody>
+   ${[...rs].sort((a,b)=>a.row.Fecha.localeCompare(b.row.Fecha)).map(r=>`<tr><td><input type="date" data-fe="${r.t.id}" value="${esc(r.row.Fecha)}" style="width:10em">${r.t.fr?'<br><span class="bad-t" style="font-size:13px">revisar</span>':''}</td><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
     <td><input type="time" data-ini="${r.t.id}" value="${esc(r.t.ini)}"></td><td><input type="time" data-fin="${r.t.id}" value="${esc(r.t.fin)}"></td>
     <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
     <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
@@ -294,12 +314,24 @@ function vResumen(){
    <div class="row" style="margin-top:10px"><button class="pri" id="desc"${rs.length?'':' disabled'}>Descargar CSV</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV</button><button id="copiarJ">Copiar respaldo completo</button></div>
    <p class="sub">Empleado lleva la cédula y Labor y Válvula su código de AppSheet. Camas, Metros y plantas salen del plano de siembra, igual que en la app. El rendimiento va en la unidad de la labor: plantas, metros o m².</p></div>
   <div class="box"><b>Terminar el día</b><div class="row" style="margin-top:8px"><button class="ok big" id="nuevo"${abiertos.length||!rs.length?' disabled':''}>Terminar y enviar</button></div>
-   <p class="sub">${abiertos.length?'Primero cierre lo que sigue abierto. ':''}El día queda guardado en la tablet y se envía solo en cuanto haya internet. ${S.archivo.length} día(s) guardados aquí.</p></div>`;
+   <p class="sub">${abiertos.length?'Primero cierre lo que sigue abierto. ':''}Lo cerrado se envía solo cada vez que hay internet; este botón deja el día listo y empieza uno nuevo. ${S.archivo.length} día(s) guardados aquí.</p></div>`;
 }
 
 /* ---- conexión con Google: listas y envíos ---- */
 const fechaCat=()=>S.cat?.fecha?new Date(S.cat.fecha).toLocaleString('es-CO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'nunca';
 const pendientes=()=>S.salida.filter(x=>!x.enviado);
+const entregasDe=ids=>D().entregas.filter(e=>ids.has(e.t)).map(e=>({id:e.id,tramo:e.t,cantidad:e.q,hora:e.ts}));
+const huella=r=>JSON.stringify(r.row);
+const porEnviar=()=>filas().filter(r=>S.env[r.t.id]!==huella(r));
+async function enviarAvance(manual){
+  const rs=porEnviar();if(!rs.length)return 0;
+  const ids=new Set(rs.map(r=>r.t.id));
+  const j=await llamar({accion:'enviar',clave:S.cfg.k,dia:{id:'avance_'+S.cfg.tablet+'_'+Date.now(),fecha:D().fecha,lider:D().lider,tablet:S.cfg.tablet,version:VERSION,
+    filas:rs.map(r=>r.row),entregas:entregasDe(ids),reemplazar:true}});
+  for(const r of rs)S.env[r.t.id]=huella(r);
+  S.ultimo={hora:new Date().toISOString(),n:rs.length,resp:(j.nuevas||0)+' nuevas, '+(j.actualizadas||0)+' corregidas'};S.errAv='';
+  return rs.length;
+}
 let ocupado=false;
 async function llamar(body,ms=30000){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
@@ -317,6 +349,8 @@ async function enviar(manual){
       try{const j=await llamar({accion:'enviar',clave:S.cfg.k,dia:x});x.enviado=new Date().toISOString();x.error='';x.resp=j.nuevas+' filas nuevas';n++}
       catch(e){x.error=e.name==='AbortError'?'sin respuesta':String(e.message||e);if(manual)toast('No se pudo enviar: '+x.error);break}
       guardar()}
+    try{const k=await enviarAvance(manual);if(k)toast(k+' fila(s) enviadas ✓')}
+    catch(e){S.errAv=e.name==='AbortError'?'sin respuesta':String(e.message||e);if(manual)toast('No se pudo enviar: '+S.errAv)}
     if(n)toast(n+' día(s) enviados ✓');
     if(S.cat&&Date.now()-new Date(S.cat.fecha)>6*3600e3)try{await bajarListas()}catch(e){}
   }finally{ocupado=false;guardar();if(S.tab==='config')render()}
@@ -328,15 +362,17 @@ async function probar(){
   catch(e){m.textContent='No se pudo: '+(e.name==='AbortError'?'sin respuesta (¿hay wifi?)':e.message);m.className='bad-t'}
 }
 function pintaSync(){
-  const b=$('#sync');if(!b)return;const p=pendientes().length;
-  b.className='sync'+(p?' pend':'');b.textContent=!S.cat?'Configurar':p?'Sin enviar: '+p+' día(s)':'✓ Todo enviado';
+  const b=$('#sync');if(!b)return;const p=pendientes().length,f=S.cat?porEnviar().length:0,ab=D().tramos.filter(t=>!t.fin).length;
+  b.className='sync'+(p||f?' pend':'');
+  b.textContent=!S.cat?'Configurar':(p||f)?'Sin enviar: '+(f?f+' fila(s)':'')+(f&&p?' · ':'')+(p?p+' día(s)':''):ab?'✓ Enviado lo cerrado':'✓ Todo enviado';
 }
 function vConfig(){
   const p=pendientes(),ult=S.salida.filter(x=>x.enviado).slice(-5).reverse();
   return `<h2>Configuración y envíos</h2>
   <div class="box"><b>Estado</b>
-   <p>${p.length?`<span class="bad-t">${p.length} día(s) sin enviar.</span> Se envían solos cuando haya internet.${p[0].error?'<br><span class="sub">Último intento: '+esc(p[0].error)+'</span>':''}`:'<span class="ok-t">Todo enviado.</span>'}</p>
-   <div class="row"><button class="pri" id="enviarYa"${p.length?'':' disabled'}>Enviar ahora</button></div>
+   ${(()=>{const f=porEnviar().length,ab=D().tramos.filter(t=>!t.fin).length;return `<p>${f||p.length?`<span class="bad-t">Sin enviar: ${f} fila(s) cerradas${p.length?' y '+p.length+' día(s)':''}.</span> Se envían solas cuando hay internet.`:'<span class="ok-t">Todo lo cerrado está enviado.</span>'}${ab?' '+ab+' labor(es) siguen abiertas: se envían al cerrarlas.':''}
+   ${S.errAv||p[0]?.error?'<br><span class="sub">Último intento: '+esc(S.errAv||p[0].error)+'</span>':''}${S.ultimo?'<br><span class="sub">Último envío: '+esc(new Date(S.ultimo.hora).toLocaleString('es-CO'))+' · '+esc(S.ultimo.resp)+'</span>':''}</p>
+   <div class="row"><button class="pri" id="enviarYa"${f||p.length?'':' disabled'}>Enviar ahora</button></div>`})()}
    ${ult.length?`<p class="sub">Últimos envíos: ${ult.map(x=>esc(x.fecha)+' ('+esc(x.resp||'ok')+')').join(' · ')}</p>`:''}
    <p class="sub">Listas descargadas: ${esc(fechaCat())}${S.cat?` · ${S.personas.length} personas, ${LABORES.length} labores, ${VALVULAS.length} válvulas`:''}.</p></div>
   <div class="box"><b>Conexión</b> <span class="sub">— se llena una sola vez por tablet, con wifi</span>
@@ -482,13 +518,15 @@ document.addEventListener('click',async e=>{
     case 'irCampo':S.tab='campo';guardar();render();scrollTo(0,0);return;
     case 'pres':{const g=D().val,np=g.pres==='250'?'125':'250';return dlgHora('Cambiar a '+np+' g','Hora en que el grupo cambió de presentación.',horaDef(),h=>{cerrarGrupo(h);abrirGrupo(g.lab,g.v,np,h)})}
     case 'corrIni':return corregirInicio();
+    case 'aHoy':{const d=D();d.fecha=hoy();d.almuerzo=[1,2,4].includes(wd(d.fecha));for(const t of d.tramos)if(!t.fin)t.f=d.fecha;guardar();render();return}
     case 'cerrarDia':{const h=$('#hfin').value||ahora();for(const t of D().tramos)if(!t.fin)t.fin=h<t.ini?t.ini:h;D().val=null;guardar();render();return}
     case 'desc':{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv(filas())],{type:'text/csv'}));a.download='Labores_campo_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return}
     case 'copiar':try{await navigator.clipboard.writeText(csv(filas()));toast('CSV copiado')}catch(x){toast('No se pudo copiar')}return;
     case 'copiarJ':try{await navigator.clipboard.writeText(JSON.stringify(D()));toast('Respaldo copiado')}catch(x){toast('No se pudo copiar')}return;
     case 'nuevo':{if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Toque otra vez para confirmar';return}
       const d=D();S.salida.push({id:d.fecha+'_'+S.cfg.tablet+'_'+hex8(),fecha:d.fecha,lider:d.lider,tablet:S.cfg.tablet,version:VERSION,
-        filas:filas().map(r=>r.row),entregas:d.entregas.map(e=>({id:e.id,tramo:e.t,cantidad:e.q,hora:e.ts})),enviado:null,error:''});
+        filas:porEnviar().map(r=>r.row),entregas:entregasDe(new Set(porEnviar().map(r=>r.t.id))),reemplazar:true,enviado:null,error:''});
+      if(!S.salida[S.salida.length-1].filas.length)S.salida.pop();
       S.archivo.push(d);if(S.archivo.length>30)S.archivo.shift();S.dia=nuevoDia(d);S.tab='dia';guardar();render();toast('Día guardado');enviar();return}
     case 'reset':{if(!b.dataset.arm){b.dataset.arm=1;b.textContent='¿Seguro? Toque otra vez: no se puede deshacer';return}
       S.dia=nuevoDia();S.dia.equipo=[];S.archivo=[];S.salida=[];guardar();render();toast('Tablet en cero');return}
@@ -502,6 +540,7 @@ document.addEventListener('change',e=>{
   else if(el.id==='f'){d.fecha=el.value;d.almuerzo=[1,2,4].includes(wd(el.value))}
   else if(el.id==='l')d.lider=el.value;
   else if(el.id==='al')d.almuerzo=el.value==='1';
+  else if(el.dataset.fe){const t=d.tramos.find(x=>x.id===el.dataset.fe);if(t&&el.value){t.f=el.value;delete t.fr}}
   else if(el.dataset.ini){const t=d.tramos.find(x=>x.id===el.dataset.ini);if(t&&el.value)t.ini=el.value}
   else if(el.dataset.fin){const t=d.tramos.find(x=>x.id===el.dataset.fin);if(t&&el.value)t.fin=el.value}
   else return;
@@ -516,7 +555,7 @@ cargar();render();
 try{navigator.storage?.persist?.()}catch(e){}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 addEventListener('online',()=>enviar());
-setInterval(()=>{if(pendientes().length)enviar()},120000);
+setInterval(()=>{if(pendientes().length||(S.cat&&porEnviar().length))enviar()},120000);
 setTimeout(()=>enviar(),1500);
 }
 </script>
