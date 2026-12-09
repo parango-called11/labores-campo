@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-09.3';
+const VERSION='2026-12-09.4';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -289,18 +289,28 @@ function filas(){
 /* CSV con las columnas de «Copia de Labor» (AppSheet), en su orden */
 const COLS_AS=['uniqueid','Fecha','Valvula','Empleado','Cantidad Cosechado','Cantidad Empacado','Horas','Labor','Rendimiento Cosecha','Rendimiento Empaque','Semana','Semana Ref','Observaciones','Hora Inicio','Hora Final','TimeStamp','Presentacion','Cantidad 250','Cantidad 125','Camas','Dia de la Semana','Fecha Numero','Año','Clamshell 125','Clamshell 250','Metros','plantas','resumen','Total Horas Cosecha Semana','Total Cosechado Semana','Rendimiento Cosecha Semana'];
 const weeknum=f=>{const x=new Date(f+'T12:00:00'),j=new Date(x.getFullYear(),0,1,12),doy=Math.round((x-j)/864e5)+1;return Math.floor((doy-1+j.getDay())/7)+1};
+const dmy=f=>{const[y,m,d]=f.split('-');return +d+'/'+ +m+'/'+y};
+const d2=n=>(Math.round((+n||0)*100)/100).toFixed(2);
+function sellito(){const d=new Date();return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())}
+/* Formato igual al de la hoja viva «Copia de Labor», para pegar sin que cambie nada */
 function filaAS(r,ts){
-  const o=r.row,f=o.Fecha;
-  return {...o,'Rendimiento Cosecha':o.Horas?Math.round(o['Cantidad Cosechado']/o.Horas*100)/100:0,'Rendimiento Empaque':0,
-    Semana:weeknum(f),'Semana Ref':'',TimeStamp:ts,'Fecha Numero':f.replace(/-/g,''),'Año':f.slice(0,4),
-    'Clamshell 125':o['Cantidad 125'],'Clamshell 250':o['Cantidad 250'],
-    'Total Horas Cosecha Semana':'','Total Cosechado Semana':'','Rendimiento Cosecha Semana':''};
+  const o=r.row,f=o.Fecha,lab=o.Labor,esCos=lab===COSECHA,esEmp=lab===EMPAQUE,cl=esCos||esEmp;
+  const c125=cl?o['Cantidad 125']:0,c250=cl?o['Cantidad 250']:0;
+  return {...o,Fecha:dmy(f),
+    'Cantidad Cosechado':esCos?r.q:'','Cantidad Empacado':esEmp?d2(r.q):'',Horas:d2(o.Horas),
+    'Rendimiento Cosecha':esCos&&o.Horas?d2(r.q/o.Horas):'0.00','Rendimiento Empaque':0,
+    Semana:weeknum(f),'Semana Ref':'',TimeStamp:ts,Presentacion:cl?o.Presentacion:'',
+    'Cantidad 250':c250,'Cantidad 125':c125,'Fecha Numero':f.replace(/-/g,''),'Año':f.slice(0,4),
+    'Clamshell 125':c125,'Clamshell 250':c250,Metros:o.Metros||0,plantas:o.plantas||0,resumen:o.resumen||0,
+    'Total Horas Cosecha Semana':'','Total Cosechado Semana':'','Rendimiento Cosecha Semana':0};
 }
 function csvAS(rs){
-  const d=new Date(),ts=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
-  const c=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const ts=sellito(),c=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   return [COLS_AS.join(','),...rs.map(r=>{const o=filaAS(r,ts);return COLS_AS.map(k=>c(o[k])).join(',')})].join('\n');
 }
+/* Filas sin encabezado, separadas por tabulador: se pegan cada valor en su celda */
+function tsvAS(rs){const ts=sellito();return rs.map(r=>{const o=filaAS(r,ts);return COLS_AS.map(k=>String(o[k]??'').replace(/[\t\n\r]+/g,' ')).join('\t')}).join('\n')}
+async function copiarTexto(t){try{await navigator.clipboard.writeText(t);return true}catch(x){const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}}
 function bajar(nombre,texto){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+texto],{type:'text/csv'}));a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function csv(rs){
   if(!rs.length)return'';const h=Object.keys(rs[0].row);
@@ -333,7 +343,7 @@ function vResumen(){
     <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
     <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
    </tbody></table>
-   <div class="row" style="margin-top:10px"><button class="pri" id="descAS"${rs.length?'':' disabled'}>CSV para AppSheet</button><button id="desc"${rs.length?'':' disabled'}>CSV de revisión (con nombres)</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV de revisión</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
+   <div class="row" style="margin-top:10px"><button class="pri" id="copAS"${rs.length?'':' disabled'}>Copiar filas para AppSheet</button><button id="descAS"${rs.length?'':' disabled'}>CSV para AppSheet</button><button id="desc"${rs.length?'':' disabled'}>CSV de revisión (con nombres)</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV de revisión</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
    <p class="sub">Empleado lleva la cédula y Labor y Válvula su código de AppSheet. Camas, Metros y plantas salen del plano de siembra, igual que en la app. El rendimiento va en la unidad de la labor: plantas, metros o m².</p></div>
   <div class="box"><b>Terminar el día</b><div class="row" style="margin-top:8px"><button class="ok big" id="nuevo"${abiertos.length||!rs.length?' disabled':''}>Terminar y enviar</button></div>
    <p class="sub">${abiertos.length?'Primero cierre lo que sigue abierto. ':''}Lo cerrado se envía solo cada vez que hay internet; este botón deja el día listo y empieza uno nuevo. ${S.archivo.length} día(s) guardados aquí.</p></div>`;
@@ -546,6 +556,8 @@ document.addEventListener('click',async e=>{
     case 'corrIni':return corregirInicio();
     case 'aHoy':{const d=D();d.fecha=hoy();d.almuerzo=[1,2,4].includes(wd(d.fecha));for(const t of d.tramos)if(!t.fin)t.f=d.fecha;guardar();render();return}
     case 'cerrarDia':{const h=$('#hfin').value||ahora();for(const t of D().tramos)if(!t.fin)t.fin=h<t.ini?t.ini:h;D().val=null;guardar();render();return}
+    case 'copAS':{const rs=filas(),m=rs.filter(r=>r.mal).length;if(m&&!b.dataset.arm){b.dataset.arm=1;b.textContent=m+' fila(s) con horas mal: toque otra vez para copiar igual';return}
+      const ok=await copiarTexto(tsvAS(rs));b.removeAttribute('data-arm');b.textContent='Copiar filas para AppSheet';toast(ok?rs.length+' filas copiadas: péguelas en la primera fila vacía de «Copia de Labor»':'No se pudo copiar');return}
     case 'descAS':{const rs=filas(),m=rs.filter(r=>r.mal).length;if(m&&!b.dataset.arm){b.dataset.arm=1;b.textContent=m+' fila(s) con horas mal: toque otra vez para bajar igual';return}
       bajar('AppSheet_Labor_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csvAS(rs));render();return}
     case 'desc':bajar('Revision_labores_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csv(filas()));return
