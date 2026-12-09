@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-09.2';
+const VERSION='2026-12-09.3';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -282,9 +282,26 @@ function filas(){
       Presentacion:t.pres||'','Cantidad 250':t.pres==='250'?q:0,'Cantidad 125':t.pres==='125'?q:0,Camas:t.camas.join(' , '),
       'Dia de la Semana':DIAS[w],Metros:Math.round(m.mt*100)/100,plantas:m.pl,resumen:h?Math.round(m.pl/h*100)/100:0,
       Empleado_nombre:t.p,Valvula_nombre:t.v?(vById(t.v)||{}).n||'':'',Labor_nombre:L.n,
-      Entregas:d.entregas.filter(e=>e.t===t.id).map(e=>e.q).join('+'),Lider:d.lider,Fuente:'tablet'}}
-  });
+      Entregas:d.entregas.filter(e=>e.t===t.id).map(e=>e.q).join('+'),Lider:d.lider,Fuente:'tablet'},
+      mal:(min(t.fin)<min(t.ini))||((q>0||t.camas.length>0)&&h===0)}
+  }).filter(r=>r.q>0||r.t.camas.length>0||r.h>0);
 }
+/* CSV con las columnas de «Copia de Labor» (AppSheet), en su orden */
+const COLS_AS=['uniqueid','Fecha','Valvula','Empleado','Cantidad Cosechado','Cantidad Empacado','Horas','Labor','Rendimiento Cosecha','Rendimiento Empaque','Semana','Semana Ref','Observaciones','Hora Inicio','Hora Final','TimeStamp','Presentacion','Cantidad 250','Cantidad 125','Camas','Dia de la Semana','Fecha Numero','Año','Clamshell 125','Clamshell 250','Metros','plantas','resumen','Total Horas Cosecha Semana','Total Cosechado Semana','Rendimiento Cosecha Semana'];
+const weeknum=f=>{const x=new Date(f+'T12:00:00'),j=new Date(x.getFullYear(),0,1,12),doy=Math.round((x-j)/864e5)+1;return Math.floor((doy-1+j.getDay())/7)+1};
+function filaAS(r,ts){
+  const o=r.row,f=o.Fecha;
+  return {...o,'Rendimiento Cosecha':o.Horas?Math.round(o['Cantidad Cosechado']/o.Horas*100)/100:0,'Rendimiento Empaque':0,
+    Semana:weeknum(f),'Semana Ref':'',TimeStamp:ts,'Fecha Numero':f.replace(/-/g,''),'Año':f.slice(0,4),
+    'Clamshell 125':o['Cantidad 125'],'Clamshell 250':o['Cantidad 250'],
+    'Total Horas Cosecha Semana':'','Total Cosechado Semana':'','Rendimiento Cosecha Semana':''};
+}
+function csvAS(rs){
+  const d=new Date(),ts=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
+  const c=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  return [COLS_AS.join(','),...rs.map(r=>{const o=filaAS(r,ts);return COLS_AS.map(k=>c(o[k])).join(',')})].join('\n');
+}
+function bajar(nombre,texto){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+texto],{type:'text/csv'}));a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function csv(rs){
   if(!rs.length)return'';const h=Object.keys(rs[0].row);
   const c=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -292,12 +309,14 @@ function csv(rs){
 }
 function vResumen(){
   const d=D(),rs=filas(),abiertos=d.tramos.filter(t=>!t.fin),meta=META[wd(d.fecha)];
+  const malas=rs.filter(r=>r.mal);
   const viejas=rs.filter(r=>r.row.Fecha!==d.fecha),dv=[...new Set(viejas.map(r=>r.row.Fecha))].sort();
   const porP=d.equipo.map(p=>{const m=rs.filter(r=>r.t.p===p&&r.row.Fecha===d.fecha);return{p,h:m.reduce((a,r)=>a+r.h,0),q2:m.reduce((a,r)=>a+(r.t.pres==='250'?r.q:0),0),q1:m.reduce((a,r)=>a+(r.t.pres==='125'?r.q:0),0)}});
   const porL={};rs.forEach(r=>{const k=(r.row.Fecha!==d.fecha?r.row.Fecha+' · ':'')+lab(r.t.lab).n+(r.t.v?' · '+vC(r.t.v):'')+(r.t.pres?' · '+r.t.pres+' g':'');const o=porL[k]=porL[k]||{h:0,c:0,u:r.u,camas:0};o.h+=r.h;o.c+=r.cant;o.camas+=r.t.camas.length});
   return `<h2>Resumen del ${esc(d.fecha)} ${d.lider?'· '+esc(d.lider):''}</h2>
   ${abiertos.length?`<div class="box warnbox"><b>${abiertos.length} labor(es) siguen abiertas.</b> Cierre la labor o el día para que entren al resumen.
    <div class="row" style="margin-top:8px"><input type="time" id="hfin" value="${ahora()}" style="flex:0 0 9em"><button class="pri" id="cerrarDia">Cerrar todo el día a esta hora</button></div></div>`:''}
+  ${malas.length?`<div class="box warnbox"><b>${malas.length} fila(s) con horas para corregir</b> (en rojo abajo): tienen cosecha o camas pero 0 horas, o terminan antes de empezar. Ponga la hora real de inicio y fin.</div>`:''}
   ${viejas.length?`<div class="box" style="border-color:var(--amb)"><b>${viejas.length} fila(s) de días anteriores</b> (${dv.map(esc).join(', ')}). Revise la fecha de cada una en «Filas para AppSheet»; las marcadas «revisar» se calcularon por la hora de los toques. Se envían solas con internet.</div>`:''}
   <div class="box scroll"><b>Por labor y válvula</b>
    <table><thead><tr><th>Labor</th><th>Horas</th><th>Camas</th><th>Cantidad</th><th>Rendimiento</th></tr></thead><tbody>
@@ -309,12 +328,12 @@ function vResumen(){
    </tbody></table></div>
   <div class="box scroll"><b>Filas para AppSheet</b> <span class="sub">— una por persona, labor, válvula y presentación. Las horas se pueden corregir.</span>
    <table><thead><tr><th>Fecha</th><th>Persona</th><th>Labor</th><th>Válv.</th><th>Inicio</th><th>Fin</th><th>Horas</th><th>Detalle</th><th>Cantidad</th><th>Rend./h</th></tr></thead><tbody>
-   ${[...rs].sort((a,b)=>a.row.Fecha.localeCompare(b.row.Fecha)).map(r=>`<tr><td><input type="date" data-fe="${r.t.id}" value="${esc(r.row.Fecha)}" style="width:10em">${r.t.fr?'<br><span class="bad-t" style="font-size:13px">revisar</span>':''}</td><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
+   ${[...rs].sort((a,b)=>a.row.Fecha.localeCompare(b.row.Fecha)).map(r=>`<tr${r.mal?' style="background:#fde2e0"':''}><td><input type="date" data-fe="${r.t.id}" value="${esc(r.row.Fecha)}" style="width:10em">${r.t.fr?'<br><span class="bad-t" style="font-size:13px">revisar</span>':''}</td><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
     <td><input type="time" data-ini="${r.t.id}" value="${esc(r.t.ini)}"></td><td><input type="time" data-fin="${r.t.id}" value="${esc(r.t.fin)}"></td>
     <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
     <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
    </tbody></table>
-   <div class="row" style="margin-top:10px"><button class="pri" id="desc"${rs.length?'':' disabled'}>Descargar CSV</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
+   <div class="row" style="margin-top:10px"><button class="pri" id="descAS"${rs.length?'':' disabled'}>CSV para AppSheet</button><button id="desc"${rs.length?'':' disabled'}>CSV de revisión (con nombres)</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV de revisión</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
    <p class="sub">Empleado lleva la cédula y Labor y Válvula su código de AppSheet. Camas, Metros y plantas salen del plano de siembra, igual que en la app. El rendimiento va en la unidad de la labor: plantas, metros o m².</p></div>
   <div class="box"><b>Terminar el día</b><div class="row" style="margin-top:8px"><button class="ok big" id="nuevo"${abiertos.length||!rs.length?' disabled':''}>Terminar y enviar</button></div>
    <p class="sub">${abiertos.length?'Primero cierre lo que sigue abierto. ':''}Lo cerrado se envía solo cada vez que hay internet; este botón deja el día listo y empieza uno nuevo. ${S.archivo.length} día(s) guardados aquí.</p></div>`;
@@ -435,17 +454,20 @@ function dlgCerrar(cambiar){
   dlg.innerHTML=`<h3>Cerrar ${esc(lab(g.lab).n)}${g.v?' en '+esc(vC(g.v)):''}</h3><p class="sub">${cambiar?'Se cierra lo que está haciendo el grupo a esta hora y enseguida eligen la nueva labor y válvula.':''}</p><div class="hora"><label for="hf">Hora de finalización</label><input id="hf" type="time" value="${ahora()}"></div>
    <div class="row" style="margin-top:14px"><button id="x">Cancelar</button><button class="pri" id="ok">Solo cerrar</button><button class="ok" id="sig">Cerrar y abrir otra labor o válvula</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;const h=dlg.querySelector('#hf').value||ahora();
-    if(b.id==='x')dlg.close();
+    if(b.id==='x')return dlg.close();
+    if(min(h)<=min(g.ini)){dlg.querySelector('.sub').innerHTML='<span class="bad-t">La hora de fin debe ser después de la de inicio ('+esc(g.ini)+').</span>';return}
     if(b.id==='ok'){dlg.close();cerrarGrupo(h);toast('Cerrada')}
     if(b.id==='sig'){dlg.close();const keep={...g};cerrarGrupo(h);D().val=keep;dlgAbrir(h);D().val=null}};
   dlg.showModal();
 }
-function dlgHora(titulo,ayuda,def,cb){
+function dlgHora(titulo,ayuda,def,cb,desde){
   dlg.innerHTML=`<h3>${esc(titulo)}</h3><p class="sub">${esc(ayuda)}</p>
    <div class="hora"><label for="hx">Hora</label><input id="hx" type="time" value="${esc(def)}"></div>
    <div class="row"><button id="x">Cancelar</button><button class="ok" id="ok">Guardar</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='x')return dlg.close();
-    if(b.id==='ok'){const h=dlg.querySelector('#hx').value;if(!h)return;dlg.close();cb(h)}};
+    if(b.id==='ok'){const h=dlg.querySelector('#hx').value;if(!h)return;
+      if(desde&&min(h)<=min(desde)){dlg.querySelector('.sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(desde)+'.</span>';return}
+      dlg.close();cb(h)}};
   dlg.showModal();
 }
 function corregirInicio(){
@@ -499,7 +521,7 @@ function dlgMover(p){
     if('go' in b.dataset){const hm=dlg.querySelector('#hm').value;dlg.close();return moverA(p,b.dataset.go,null,ob,hm)}
     if(b.dataset.lb)lb=b.dataset.lb;
     if(b.dataset.v)v=v===b.dataset.v?null:b.dataset.v;
-    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;dlg.close();return moverA(p,lb,v,ob,hm)}
+    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&min(hm)<=min(t.ini)){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
     draw()};
   draw();dlg.showModal();
 }
@@ -511,7 +533,7 @@ document.addEventListener('click',async e=>{
   if(ds.tab){S.tab=ds.tab;guardar();render();scrollTo(0,0);return}
   if(ds.q)return entrega(ds.p,+ds.q);
   if(ds.otra)return dlgOtra(ds.otra);
-  if(ds.pp){const t=abierto(ds.pp);if(t)dlgHora('Cambiar a '+(t.pres==='250'?'125':'250')+' g',corto(ds.pp)+': hora en que cambió de presentación.',horaDef(),h=>{t.fin=h<t.ini?t.ini:h;abrirTramo(ds.pp,t.lab,t.v,t.pres==='250'?'125':'250',h);guardar();render()});return}
+  if(ds.pp){const t=abierto(ds.pp);if(t)dlgHora('Cambiar a '+(t.pres==='250'?'125':'250')+' g',corto(ds.pp)+': hora en que cambió de presentación.',horaDef(),h=>{t.fin=h<t.ini?t.ini:h;abrirTramo(ds.pp,t.lab,t.v,t.pres==='250'?'125':'250',h);guardar();render()},t.ini);return}
   if(ds.camas)return dlgCamas(ds.camas);
   if(ds.mov)return dlgMover(ds.mov);
   if(ds.del){if(b.dataset.arm){D().entregas=D().entregas.filter(x=>x.id!==ds.del);guardar();render();toast('Entrega quitada')}else{b.dataset.arm=1;b.textContent='¿Quitar '+b.textContent+'?';setTimeout(()=>{if(b.isConnected)render()},2500)}return}
@@ -520,11 +542,13 @@ document.addEventListener('click',async e=>{
     case 'cerrar':return dlgCerrar();
     case 'cambiar':return dlgCerrar(true);
     case 'irCampo':S.tab='campo';guardar();render();scrollTo(0,0);return;
-    case 'pres':{const g=D().val,np=g.pres==='250'?'125':'250';return dlgHora('Cambiar a '+np+' g','Hora en que el grupo cambió de presentación.',horaDef(),h=>{cerrarGrupo(h);abrirGrupo(g.lab,g.v,np,h)})}
+    case 'pres':{const g=D().val,np=g.pres==='250'?'125':'250';return dlgHora('Cambiar a '+np+' g','Hora en que el grupo cambió de presentación.',horaDef(),h=>{cerrarGrupo(h);abrirGrupo(g.lab,g.v,np,h)},g.ini)}
     case 'corrIni':return corregirInicio();
     case 'aHoy':{const d=D();d.fecha=hoy();d.almuerzo=[1,2,4].includes(wd(d.fecha));for(const t of d.tramos)if(!t.fin)t.f=d.fecha;guardar();render();return}
     case 'cerrarDia':{const h=$('#hfin').value||ahora();for(const t of D().tramos)if(!t.fin)t.fin=h<t.ini?t.ini:h;D().val=null;guardar();render();return}
-    case 'desc':{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv(filas())],{type:'text/csv'}));a.download='Labores_campo_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return}
+    case 'descAS':{const rs=filas(),m=rs.filter(r=>r.mal).length;if(m&&!b.dataset.arm){b.dataset.arm=1;b.textContent=m+' fila(s) con horas mal: toque otra vez para bajar igual';return}
+      bajar('AppSheet_Labor_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csvAS(rs));render();return}
+    case 'desc':bajar('Revision_labores_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csv(filas()));return
     case 'copiar':try{await navigator.clipboard.writeText(csv(filas()));toast('CSV copiado')}catch(x){toast('No se pudo copiar')}return;
     case 'copiarJ':try{await navigator.clipboard.writeText(JSON.stringify(D()));toast('Respaldo copiado')}catch(x){toast('No se pudo copiar')}return;
     case 'nuevo':{if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Toque otra vez para confirmar';return}
