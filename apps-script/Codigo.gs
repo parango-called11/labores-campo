@@ -150,19 +150,22 @@ function guardarDia_(dia) {
   const nF = hF.getLastRow() - 1;
   const previas = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues() : [];
   const donde = {};
-  previas.forEach((r, i) => { donde[String(r[0])] = { i, estado: String(r[cEst]) }; });
+  // Un id como «895e1200» la hoja lo volvía número: se indexa también por su valor numérico para reconocerlo.
+  previas.forEach((r, i) => { donde[typeof r[0] === 'number' ? 'n' + r[0] : String(r[0])] = { i, estado: String(r[cEst]) }; });
+  const buscar = id => donde[id] || (/^[0-9]*e?[0-9]+$/i.test(id) && isFinite(Number(id)) ? donde['n' + Number(id)] : undefined);
 
   const nuevas = [], tocados = new Set();
   let actualizadas = 0, bloqueadas = 0;
   dia.filas.forEach(f => {
     if (!f.uniqueid) return;
-    const id = String(f.uniqueid), ya = donde[id];
+    const id = String(f.uniqueid), ya = buscar(id);
     if (!ya) { nuevas.push(fila(f)); tocados.add(id); return; }
     if (!dia.reemplazar) return;
     if (ya.estado !== 'pendiente') { bloqueadas++; return; }   // ya pasó a AppSheet: no se toca
     hF.getRange(ya.i + 2, 1, 1, COLUMNAS_FILAS.length).setValues([fila(f)]);
     actualizadas++; tocados.add(id);
   });
+  textoFilas_(hF);
   if (nuevas.length) {
     const r0 = hF.getLastRow() + 1;
     hF.getRange(r0, 1, nuevas.length, COLUMNAS_FILAS.length).setValues(nuevas);
@@ -231,6 +234,7 @@ function menuMarcar() {
 /** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
 function armarAppSheet_(ss) {
   const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
+  textoFilas_(hF);
   const tz = ss.getSpreadsheetTimeZone();
   const nF = hF.getLastRow() - 1;
   const val = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues() : [];
@@ -249,7 +253,7 @@ function armarAppSheet_(ss) {
     const camas = String(t[C['Camas']] || '');
     if (!q && !camas && !h) return;   // fila vacía (versiones viejas de la app): no se pasa
     const o = {
-      uniqueid: t[C['uniqueid']], Fecha: f, Valvula: t[C['Valvula']], Empleado: t[C['Empleado']],
+      uniqueid: idAS_(v[C['uniqueid']], t, C), Fecha: f, Valvula: t[C['Valvula']], Empleado: t[C['Empleado']],
       'Cantidad Cosechado': esC ? q : '', 'Cantidad Empacado': esE ? q : '', Horas: h, Labor: lab,
       'Rendimiento Cosecha': esC && h ? redondo_(q / h) : 0, 'Rendimiento Empaque': 0,
       Semana: weeknum_(f), 'Semana Ref': sem[semanaClave_(f)] || '', Observaciones: t[C['Observaciones']],
@@ -276,6 +280,19 @@ function armarAppSheet_(ss) {
   ['Hora Inicio', 'Hora Final'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('hh:mm:ss'));
   malas.forEach((m, i) => { if (m) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0'); });
   return n;
+}
+
+/** En «Filas» los ids, válvulas, labores y camas van como texto (si no, «895e1200» se vuelve número). */
+function textoFilas_(hF) {
+  ['uniqueid', 'Valvula', 'Labor', 'Camas', 'Empleado'].forEach(c => hF.getRange(2, COLUMNAS_FILAS.indexOf(c) + 1, hF.getMaxRows() - 1, 1).setNumberFormat('@'));
+}
+/** uniqueid válido (8 hex). Si la hoja lo dañó, uno nuevo estable a partir de la fila. */
+function idAS_(v, t, C) {
+  const s = String(t[C['uniqueid']]);
+  if (typeof v !== 'number' && /^[0-9a-f]{8}$/i.test(s)) return s;
+  const base = [t[C['Envio']], t[C['Empleado']], t[C['Fecha']], t[C['Hora Inicio']], t[C['Labor']], t[C['Valvula']]].join('|');
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, base).slice(0, 4)
+    .map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('');
 }
 
 /** {'2026-49': Row ID} desde «Semana_espejo». */
