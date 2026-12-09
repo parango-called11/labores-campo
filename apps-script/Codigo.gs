@@ -247,6 +247,7 @@ function armarAppSheet_(ss) {
     const ini = hora_(t[C['Hora Inicio']]), fin = hora_(t[C['Hora Final']]);
     const c125 = cl ? num_(v[C['Cantidad 125']]) : 0, c250 = cl ? num_(v[C['Cantidad 250']]) : 0;
     const camas = String(t[C['Camas']] || '');
+    if (!q && !camas && !h) return;   // fila vacía (versiones viejas de la app): no se pasa
     const o = {
       uniqueid: t[C['uniqueid']], Fecha: f, Valvula: t[C['Valvula']], Empleado: t[C['Empleado']],
       'Cantidad Cosechado': esC ? q : '', 'Cantidad Empacado': esE ? q : '', Horas: h, Labor: lab,
