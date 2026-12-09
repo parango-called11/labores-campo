@@ -4,6 +4,8 @@
  *
  *  GET  ?accion=listas&clave=…  → personas activas (solo nombre, cédula y si es líder), válvulas, plano de siembra y labores.
  *  POST {accion:'enviar', clave, dia} → agrega las filas y entregas del día. Si ya llegaron, no las repite.
+ *  Pestaña «AppSheet»: las filas pendientes de todas las tablets con las columnas de «Copia de Labor», listas para
+ *  copiar y pegar (Ctrl+Shift+V) en la hoja viva. Menú «Labores campo» → «Marcar como pasadas a AppSheet».
  *
  * Nunca escribe en las hojas de AppSheet. De «Empleados final» solo lee nombre, apellido, cédula, estado, cargo y área.
  */
@@ -14,7 +16,17 @@ const FUENTES = {
   labores:   { id: '1Cp8CJ0aRr2RpOA0gAVRscYSRJ-PebxxXOjKzUPjFqSk', gid: 0 },
   // Exporte de válvulas del 11-nov en appsheet_exportes. Cambiar cuando haya una hoja de válvulas en las carpetas.
   valvulas:  { id: '10ZXI0C0pj7VDYyaByn0d1jtfKnsBvvSTGfaqVX1OxOk', gid: null },
+  // «Semana_espejo» (copia de la tabla Semana de AppSheet): Row ID, Semana, Año.
+  semanas:   { id: '1559HvqmJpyuFxrnzQ5gQxRE0CC7AoQsUVSBOHbxsNl8', gid: 0 },
 };
+const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
+// Columnas de «Copia de Labor» en su orden (sin las tres columnas semanales del final).
+const COLUMNAS_AS = ['uniqueid', 'Fecha', 'Valvula', 'Empleado', 'Cantidad Cosechado', 'Cantidad Empacado', 'Horas', 'Labor',
+  'Rendimiento Cosecha', 'Rendimiento Empaque', 'Semana', 'Semana Ref', 'Observaciones', 'Hora Inicio', 'Hora Final', 'TimeStamp',
+  'Presentacion', 'Cantidad 250', 'Cantidad 125', 'Camas', 'Dia de la Semana', 'Fecha Numero', 'Año', 'Clamshell 125',
+  'Clamshell 250', 'Metros', 'plantas', 'resumen'];
+// Columnas que van como texto para que la hoja no las convierta en número o fecha.
+const TEXTO_AS = ['uniqueid', 'Valvula', 'Labor', 'Semana Ref', 'Camas', 'Observaciones', 'Presentacion'];
 const AREAS = ['Operativa', 'Lider / Produccion', 'Administracion / produccion'];
 
 const COLUMNAS_FILAS = ['uniqueid', 'Fecha', 'Valvula', 'Empleado', 'Cantidad Cosechado', 'Cantidad Empacado', 'Horas', 'Labor',
@@ -30,6 +42,7 @@ function configurar() {
   hoja_(ss, 'Filas', COLUMNAS_FILAS);
   hoja_(ss, 'Entregas', COLUMNAS_ENTREGAS);
   hoja_(ss, 'Envios', COLUMNAS_ENVIOS);
+  armarAppSheet_(ss);
   const props = PropertiesService.getScriptProperties();
   let clave = props.getProperty('CLAVE');
   if (!clave) {
@@ -60,7 +73,9 @@ function doPost(e) {
     revisarClave_(body.clave);
     if (body.accion !== 'enviar') throw new Error('acción desconocida');
     lock.waitLock(30000);
-    return json_(Object.assign({ ok: true }, guardarDia_(body.dia)));
+    const r = guardarDia_(body.dia);
+    try { armarAppSheet_(SpreadsheetApp.getActive()); } catch (x) { r.avisoAppSheet = String(x.message || x); }
+    return json_(Object.assign({ ok: true }, r));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
@@ -108,7 +123,9 @@ function listas_() {
     .filter(r => r['Row ID'])
     .map(r => [String(r['Row ID']).trim(), String(r['Labor']).trim(), String(r['Unidad Medida']).trim()]);
 
-  return { personas, valvulas, plano, labores, generado: new Date().toISOString() };
+  let semanas = {};
+  try { semanas = semanas_(); } catch (x) {}
+  return { personas, valvulas, plano, labores, semanas, generado: new Date().toISOString() };
 }
 
 /* ---------- recepción ---------- */
@@ -173,6 +190,120 @@ function guardarDia_(dia) {
   hV.appendRow([dia.id, fecha_(dia.fecha), dia.lider || '', dia.tablet || '', dia.version || '', dia.filas.length,
     nuevas.length + (actualizadas ? ' (+' + actualizadas + ' corregidas)' : '') + (bloqueadas ? ' (' + bloqueadas + ' ya en AppSheet)' : ''), nuevasE.length, ahora]);
   return { nuevas: nuevas.length, actualizadas, bloqueadas, entregas: nuevasE.length };
+}
+
+/* ---------- pestaña AppSheet ---------- */
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Labores campo')
+    .addItem('Actualizar pestaña AppSheet', 'menuActualizar')
+    .addItem('Marcar como pasadas a AppSheet', 'menuMarcar')
+    .addToUi();
+}
+function menuActualizar() {
+  const n = armarAppSheet_(SpreadsheetApp.getActive());
+  SpreadsheetApp.getActive().toast(n + ' fila(s) pendientes en la pestaña AppSheet');
+}
+/** Marca como «pasada» cada fila que está hoy en la pestaña AppSheet. Después ya no se listan ni se pueden cambiar desde las tablets. */
+function menuMarcar() {
+  const ss = SpreadsheetApp.getActive(), ui = SpreadsheetApp.getUi();
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const hA = ss.getSheetByName('AppSheet');
+    const n = hA ? hA.getLastRow() - 1 : 0;
+    if (n < 1) { ui.alert('No hay filas pendientes en la pestaña AppSheet.'); return; }
+    const ids = new Set(hA.getRange(2, 1, n, 1).getDisplayValues().map(r => String(r[0])));
+    if (ui.alert('Marcar ' + ids.size + ' fila(s) como pasadas a AppSheet',
+      'Hágalo solo después de pegarlas en «Copia de Labor». Estas filas salen de la pestaña y las tablets ya no las pueden cambiar.',
+      ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+    const hF = ss.getSheetByName('Filas'), nF = hF.getLastRow() - 1;
+    const cEst = COLUMNAS_FILAS.indexOf('Estado AppSheet') + 1;
+    const est = hF.getRange(2, cEst, nF, 1).getValues(), id = hF.getRange(2, 1, nF, 1).getDisplayValues();
+    const marca = 'pasada ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
+    let m = 0;
+    est.forEach((r, i) => { if (r[0] === 'pendiente' && ids.has(String(id[i][0]))) { r[0] = marca; m++; } });
+    hF.getRange(2, cEst, nF, 1).setValues(est);
+    armarAppSheet_(ss);
+    ss.toast(m + ' fila(s) marcadas como pasadas a AppSheet');
+  } finally { lock.releaseLock(); }
+}
+
+/** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
+function armarAppSheet_(ss) {
+  const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
+  const tz = ss.getSpreadsheetTimeZone();
+  const nF = hF.getLastRow() - 1;
+  const val = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues() : [];
+  const txt = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getDisplayValues() : [];
+  const C = {}; COLUMNAS_FILAS.forEach((c, i) => C[c] = i);
+  let sem = {}; try { sem = semanas_(); } catch (x) {}
+  const ahora = new Date(), filas = [], malas = [];
+  val.forEach((v, i) => {
+    if (String(v[C['Estado AppSheet']]) !== 'pendiente') return;
+    const t = txt[i], f = v[C['Fecha']] instanceof Date ? v[C['Fecha']] : fecha_(t[C['Fecha']]);
+    if (!(f instanceof Date)) return;
+    const lab = String(v[C['Labor']]), esC = lab === COSECHA, esE = lab === EMPAQUE, cl = esC || esE;
+    const q = num_(esC ? v[C['Cantidad Cosechado']] : esE ? v[C['Cantidad Empacado']] : 0), h = num_(v[C['Horas']]);
+    const ini = hora_(t[C['Hora Inicio']]), fin = hora_(t[C['Hora Final']]);
+    const c125 = cl ? num_(v[C['Cantidad 125']]) : 0, c250 = cl ? num_(v[C['Cantidad 250']]) : 0;
+    const camas = String(t[C['Camas']] || '');
+    const o = {
+      uniqueid: t[C['uniqueid']], Fecha: f, Valvula: t[C['Valvula']], Empleado: t[C['Empleado']],
+      'Cantidad Cosechado': esC ? q : '', 'Cantidad Empacado': esE ? q : '', Horas: h, Labor: lab,
+      'Rendimiento Cosecha': esC && h ? redondo_(q / h) : 0, 'Rendimiento Empaque': 0,
+      Semana: weeknum_(f), 'Semana Ref': sem[semanaClave_(f)] || '', Observaciones: t[C['Observaciones']],
+      'Hora Inicio': ini, 'Hora Final': fin, TimeStamp: v[C['Recibido']] instanceof Date ? v[C['Recibido']] : ahora,
+      Presentacion: cl ? t[C['Presentacion']] : '', 'Cantidad 250': c250, 'Cantidad 125': c125, Camas: camas,
+      'Dia de la Semana': t[C['Dia de la Semana']], 'Fecha Numero': Number(Utilities.formatDate(f, tz, 'yyyyMMdd')),
+      'Año': f.getFullYear(), 'Clamshell 125': c125, 'Clamshell 250': c250,
+      Metros: num_(v[C['Metros']]), plantas: num_(v[C['plantas']]), resumen: num_(v[C['resumen']]),
+    };
+    filas.push(COLUMNAS_AS.map(c => o[c] === undefined || o[c] === null ? '' : o[c]));
+    malas.push((fin && ini && fin < ini) || ((q > 0 || camas) && h === 0));
+  });
+  // Encabezado siempre al día; se borra lo anterior y se escribe lo pendiente.
+  hA.getRange(1, 1, 1, COLUMNAS_AS.length).setValues([COLUMNAS_AS]).setFontWeight('bold');
+  const nA = Math.max(hA.getLastRow() - 1, 0), anchoA = Math.max(hA.getLastColumn(), COLUMNAS_AS.length);
+  if (nA) hA.getRange(2, 1, nA, anchoA).clearContent().setBackground(null);
+  if (!filas.length) return 0;
+  const n = filas.length, col = c => COLUMNAS_AS.indexOf(c) + 1;
+  TEXTO_AS.forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('@'));
+  hA.getRange(2, 1, n, COLUMNAS_AS.length).setValues(filas.map(r => r.map((x, j) => TEXTO_AS.includes(COLUMNAS_AS[j]) ? String(x) : x)));
+  hA.getRange(2, col('Fecha'), n, 1).setNumberFormat('d/m/yyyy');
+  hA.getRange(2, col('TimeStamp'), n, 1).setNumberFormat('dd/mm/yyyy hh:mm:ss');
+  ['Horas', 'Rendimiento Cosecha', 'Cantidad Empacado'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('0.00'));
+  ['Hora Inicio', 'Hora Final'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('hh:mm:ss'));
+  malas.forEach((m, i) => { if (m) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0'); });
+  return n;
+}
+
+/** {'2026-49': Row ID} desde «Semana_espejo». */
+function semanas_() {
+  const m = {};
+  tabla_(FUENTES.semanas).forEach(r => {
+    const id = String(r['Row ID'] || '').trim(), s = Number(r['Semana']), a = Number(r['Año']);
+    if (id && s && a) m[a + '-' + s] = id;
+  });
+  return m;
+}
+/** WEEKNUM de Sheets/AppSheet: semanas que empiezan en domingo. */
+function weeknum_(d) {
+  const j = new Date(d.getFullYear(), 0, 1), doy = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - j) / 864e5);
+  return Math.floor((doy + j.getDay()) / 7) + 1;
+}
+/** Fórmula de Semana Ref: sábado y domingo cuentan para la semana del lunes siguiente. */
+function semanaClave_(f) {
+  const d = new Date(f.getFullYear(), f.getMonth(), f.getDate()), w = d.getDay();
+  d.setDate(d.getDate() + (w === 6 ? 2 : w === 0 ? 1 : 0));
+  return d.getFullYear() + '-' + weeknum_(d);
+}
+/** «11:30», «11:30:00» o «7:05:00 a. m.» → «11:30:00» (la hoja lo guarda como hora). */
+function hora_(s) {
+  const m = String(s || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])?/i);
+  if (!m) return '';
+  let h = Number(m[1]);
+  if (m[4]) { const pm = m[4].toLowerCase() === 'p'; if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; }
+  return ('0' + h).slice(-2) + ':' + m[2] + ':' + (m[3] || '00');
 }
 
 /* ---------- utilidades ---------- */
