@@ -97,6 +97,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 .cgrid button.tom{background:var(--gris);color:var(--mute)}
 .vgrid button[hidden]{display:none}
 .vgrid button[aria-pressed=true] small{color:#fff}
+.hoja{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:6px 16px;border-radius:12px;border:2px solid var(--hoja);color:var(--hoja);font-weight:700;text-decoration:none;background:var(--card)}
 .sync{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;background:#ffffff22;border-radius:99px;padding:4px 12px;min-height:36px;border:0;color:#fff}
 .sync.pend{background:var(--amb);color:#2a1a00}
 .ok-t{color:var(--hoja);font-weight:700}.bad-t{color:var(--rojo);font-weight:700}
@@ -119,12 +120,14 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-09.1';
+const VERSION='2026-12-09.2';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
 /* Las listas (personas, válvulas, plano de siembra, labores) llegan del script de Google y se guardan en la tablet. El código no lleva datos de personas. */
 let VALVULAS=[],PLANO={},LABORES=[];
+const HOJA='https://docs.google.com/spreadsheets/d/1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8/edit';
+const btnHoja=()=>`<a class="hoja" href="${HOJA}" target="_blank" rel="noopener">Abrir hoja de resultados (Google Sheets)</a>`;
 const FRECUENTES=['Peinada','Peinar y Podar','Poda','abonada granular','Tutorado','tutorado y peinado','RALEO','Desmalece','Bocachi','Fumigación','siembra inversión','transporte moto','Varios','ASEO GENERAL','Ausentismo','capacitación'];
 const DIAS=['Domingo','Lunes','Martes','Miercoles','Jueves','Viernes','Sabado'];
 const META={0:4,1:9.5,2:8.5,3:7.5,4:10,5:6.5,6:6.5};
@@ -311,7 +314,7 @@ function vResumen(){
     <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
     <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
    </tbody></table>
-   <div class="row" style="margin-top:10px"><button class="pri" id="desc"${rs.length?'':' disabled'}>Descargar CSV</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV</button><button id="copiarJ">Copiar respaldo completo</button></div>
+   <div class="row" style="margin-top:10px"><button class="pri" id="desc"${rs.length?'':' disabled'}>Descargar CSV</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
    <p class="sub">Empleado lleva la cédula y Labor y Válvula su código de AppSheet. Camas, Metros y plantas salen del plano de siembra, igual que en la app. El rendimiento va en la unidad de la labor: plantas, metros o m².</p></div>
   <div class="box"><b>Terminar el día</b><div class="row" style="margin-top:8px"><button class="ok big" id="nuevo"${abiertos.length||!rs.length?' disabled':''}>Terminar y enviar</button></div>
    <p class="sub">${abiertos.length?'Primero cierre lo que sigue abierto. ':''}Lo cerrado se envía solo cada vez que hay internet; este botón deja el día listo y empieza uno nuevo. ${S.archivo.length} día(s) guardados aquí.</p></div>`;
@@ -375,6 +378,7 @@ function vConfig(){
    <div class="row"><button class="pri" id="enviarYa"${f||p.length?'':' disabled'}>Enviar ahora</button></div>`})()}
    ${ult.length?`<p class="sub">Últimos envíos: ${ult.map(x=>esc(x.fecha)+' ('+esc(x.resp||'ok')+')').join(' · ')}</p>`:''}
    <p class="sub">Listas descargadas: ${esc(fechaCat())}${S.cat?` · ${S.personas.length} personas, ${LABORES.length} labores, ${VALVULAS.length} válvulas`:''}.</p></div>
+  <div class="box"><b>Datos enviados</b><p class="sub">Aquí llega todo lo que envían las tablets. Se abre con una cuenta que tenga acceso a la hoja.</p><div class="row">${btnHoja()}</div></div>
   <div class="box"><b>Conexión</b> <span class="sub">— se llena una sola vez por tablet, con wifi</span>
    <div class="f2"><div><label for="cu">Dirección del script</label><input id="cu" value="${esc(S.cfg.u)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
    <div><label for="ck">Clave</label><input id="ck" value="${esc(S.cfg.k)}" autocomplete="off"></div>
