@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-10.1';
+const VERSION='2026-12-10.2';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -267,7 +267,7 @@ function vCampo(){
       :conteo(t.lab)?cardCosecha(p,t,fuera):cardCamas(p,t);
     const tag=fuera?`<div><span class="pill" style="background:var(--mute)">${esc(lab(t.lab).n)}${t.v?' · '+esc(vC(t.v)):''}</span> <span class="sub">desde ${esc(t.ini)}${t.obs?' · '+esc(t.obs):''}</span></div>`:'';
     return `<div class="pc${fuera?' otra':''}"><div class="nm">${esc(corto(p))}<small>${esc(p)}</small></div>${tag}${body}
-     <button data-mov="${esc(p)}">${!t?'Asignar labor':fuera?'Volver al grupo / cambiar':'Mover a otra labor'}</button></div>`}).join('');
+     <div class="row" style="gap:6px"><button data-mov="${esc(p)}">${!t?'Asignar labor':fuera?'Volver al grupo / cambiar':'Mover a otra labor'}</button><button data-swp="${esc(p)}" title="Me equivoqué de persona">Cambiar persona</button></div></div>`}).join('');
   return head+(d.equipo.length?`<div class="grid">${cards}</div>`:'')+
    `<p class="sub" style="margin-top:14px">Cosecha: «+${LLENA['250']}» y «+${LLENA['125']}» son canastillas llenas; «Otra» para las que salen antes. Otras labores: «Camas» para marcar las camas que hizo cada persona. Toque un número para quitarlo.</p>`;
 }
@@ -573,6 +573,7 @@ document.addEventListener('click',async e=>{
   if(ds.pp){const t=abierto(ds.pp);if(t)dlgHora('Cambiar a '+(t.pres==='250'?'125':'250')+' g',corto(ds.pp)+': hora en que cambió de presentación.',horaDef(),h=>{t.fin=h<t.ini?t.ini:h;abrirTramo(ds.pp,t.lab,t.v,t.pres==='250'?'125':'250',h);guardar();render()},t.ini);return}
   if(ds.camas)return dlgCamas(ds.camas);
   if(ds.mov)return dlgMover(ds.mov);
+  if(ds.swp)return dlgPersona(ds.swp);
   if(ds.del){if(b.dataset.arm){D().entregas=D().entregas.filter(x=>x.id!==ds.del);guardar();render();toast('Entrega quitada')}else{b.dataset.arm=1;b.textContent='¿Quitar '+b.textContent+'?';setTimeout(()=>{if(b.isConnected)render()},2500)}return}
   switch(b.id){
     case 'abrir':return dlgAbrir();
