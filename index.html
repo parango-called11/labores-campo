@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-10.3';
+const VERSION='2026-12-10.4';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -322,9 +322,19 @@ function csv(rs){
   const c=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   return [h.join(','),...rs.map(r=>h.map(k=>c(r.row[k])).join(','))].join('\n');
 }
+/* Rendimiento de cosecha por persona, día y presentación (clams/hora). Lo normal: 250 g hasta 50, 125 g hasta 70. */
+const ALTO={'250':50,'125':70};
+function altos(rs){
+  const g={};
+  for(const r of rs){if(r.t.lab!==COSECHA||!r.t.pres)continue;const k=r.row.Fecha+'|'+r.t.p+'|'+r.t.pres;const o=g[k]=g[k]||{f:r.row.Fecha,p:r.t.p,pres:r.t.pres,q:0,h:0};o.q+=r.q;o.h+=r.h}
+  const out={};for(const[k,o]of Object.entries(g)){o.r=o.h?o.q/o.h:0;if(o.h&&o.r>ALTO[o.pres])out[k]=o}
+  return out;
+}
+const claveAlto=r=>r.row.Fecha+'|'+r.t.p+'|'+r.t.pres;
 function vResumen(){
   const d=D(),rs=filas(),abiertos=d.tramos.filter(t=>!t.fin),meta=META[wd(d.fecha)];
   const malas=rs.filter(r=>r.mal);
+  const al=altos(rs),na=Object.keys(al).length;
   const viejas=rs.filter(r=>r.row.Fecha!==d.fecha),dv=[...new Set(viejas.map(r=>r.row.Fecha))].sort();
   const porP=d.equipo.map(p=>{const m=rs.filter(r=>r.t.p===p&&r.row.Fecha===d.fecha);return{p,h:m.reduce((a,r)=>a+r.h,0),q2:m.reduce((a,r)=>a+(r.t.pres==='250'?r.q:0),0),q1:m.reduce((a,r)=>a+(r.t.pres==='125'?r.q:0),0)}});
   const porL={};rs.forEach(r=>{const k=(r.row.Fecha!==d.fecha?r.row.Fecha+' · ':'')+lab(r.t.lab).n+(r.t.v?' · '+vC(r.t.v):'')+(r.t.pres?' · '+r.t.pres+' g':'');const o=porL[k]=porL[k]||{h:0,c:0,u:r.u,camas:0};o.h+=r.h;o.c+=r.cant;o.camas+=r.t.camas.length});
@@ -332,6 +342,8 @@ function vResumen(){
   ${abiertos.length?`<div class="box warnbox"><b>${abiertos.length} labor(es) siguen abiertas.</b> Cierre la labor o el día para que entren al resumen.
    <div class="row" style="margin-top:8px"><input type="time" id="hfin" value="${ahora()}" style="flex:0 0 9em"><button class="pri" id="cerrarDia">Cerrar todo el día a esta hora</button></div></div>`:''}
   ${malas.length?`<div class="box warnbox"><b>${malas.length} fila(s) con horas para corregir</b> (en rojo abajo): tienen cosecha o camas pero 0 horas, o terminan antes de empezar. Ponga la hora real de inicio y fin.</div>`:''}
+  ${na?`<div class="box" style="border-color:var(--amb);background:#fff4dc"><b>⚠ ${na} rendimiento(s) muy alto(s) para revisar</b> (en naranja abajo). Lo normal en cosecha: 250 g hasta ${ALTO['250']} clams/h, 125 g hasta ${ALTO['125']}. Revise entregas y horas antes de subir.
+   <ul style="margin:6px 0 0 18px">${Object.values(al).map(o=>`<li>${esc(corto(o.p))} · ${esc(o.pres)} g${o.f!==d.fecha?' · '+esc(o.f):''}: <b>${num(Math.round(o.r))} clams/h</b> (${o.q} clams en ${num(o.h)} h)</li>`).join('')}</ul></div>`:''}
   ${viejas.length?`<div class="box" style="border-color:var(--amb)"><b>${viejas.length} fila(s) de días anteriores</b> (${dv.map(esc).join(', ')}). Revise la fecha de cada una en «Filas para AppSheet»; las marcadas «revisar» se calcularon por la hora de los toques. Se envían solas con internet.</div>`:''}
   <div class="box scroll"><b>Por labor y válvula</b>
    <table><thead><tr><th>Labor</th><th>Horas</th><th>Camas</th><th>Cantidad</th><th>Rendimiento</th></tr></thead><tbody>
@@ -343,10 +355,10 @@ function vResumen(){
    </tbody></table></div>
   <div class="box scroll"><b>Filas para AppSheet</b> <span class="sub">— una por persona, labor, válvula y presentación. Las horas se pueden corregir.</span>
    <table><thead><tr><th>Fecha</th><th>Persona</th><th>Labor</th><th>Válv.</th><th>Inicio</th><th>Fin</th><th>Horas</th><th>Detalle</th><th>Cantidad</th><th>Rend./h</th></tr></thead><tbody>
-   ${[...rs].sort((a,b)=>a.row.Fecha.localeCompare(b.row.Fecha)).map(r=>`<tr${r.mal?' style="background:#fde2e0"':''}><td><input type="date" data-fe="${r.t.id}" value="${esc(r.row.Fecha)}" style="width:10em">${r.t.fr?'<br><span class="bad-t" style="font-size:13px">revisar</span>':''}</td><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
+   ${[...rs].sort((a,b)=>a.row.Fecha.localeCompare(b.row.Fecha)).map(r=>`<tr${r.mal?' style="background:#fde2e0"':al[claveAlto(r)]?' style="background:#fff1d6"':''}><td><input type="date" data-fe="${r.t.id}" value="${esc(r.row.Fecha)}" style="width:10em">${r.t.fr?'<br><span class="bad-t" style="font-size:13px">revisar</span>':''}</td><td>${esc(corto(r.t.p))}</td><td>${esc(lab(r.t.lab).n)}${r.t.pres?' '+esc(r.t.pres):''}</td><td>${esc(vC(r.t.v))}</td>
     <td><input type="time" data-ini="${r.t.id}" value="${esc(r.t.ini)}"></td><td><input type="time" data-fin="${r.t.id}" value="${esc(r.t.fin)}"></td>
     <td class="n">${num(r.h)}</td><td>${conteo(r.t.lab)?esc(r.row.Entregas):r.t.camas.length?'camas '+esc(r.t.camas.join(', '))+' · '+r.m.pl+' pl · '+num(r.m.mt)+' m':esc(r.t.obs)}</td>
-    <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}</td></tr>`).join('')}
+    <td class="n"><b>${r.u?num(r.cant):''}</b> ${esc(r.u)}</td><td class="n">${r.u&&r.h&&r.cant?num(Math.round(r.cant/r.h)):''}${al[claveAlto(r)]?' <span title="Rendimiento del día alto">⚠</span>':''}</td></tr>`).join('')}
    </tbody></table>
    <div class="row" style="margin-top:10px"><button class="pri" id="copAS"${rs.length?'':' disabled'}>Copiar filas para AppSheet</button><button id="descAS"${rs.length?'':' disabled'}>CSV para AppSheet</button><button id="desc"${rs.length?'':' disabled'}>CSV de revisión (con nombres)</button><button id="copiar"${rs.length?'':' disabled'}>Copiar CSV de revisión</button><button id="copiarJ">Copiar respaldo completo</button>${btnHoja()}</div>
    <p class="sub">Empleado lleva la cédula y Labor y Válvula su código de AppSheet. Camas, Metros y plantas salen del plano de siembra, igual que en la app. El rendimiento va en la unidad de la labor: plantas, metros o m².</p></div>
@@ -587,9 +599,9 @@ document.addEventListener('click',async e=>{
     case 'corrIni':return corregirInicio();
     case 'aHoy':{const d=D();d.fecha=hoy();d.almuerzo=[1,2,4].includes(wd(d.fecha));for(const t of d.tramos)if(!t.fin)t.f=d.fecha;guardar();render();return}
     case 'cerrarDia':{const h=$('#hfin').value||ahora();for(const t of D().tramos)if(!t.fin)t.fin=h<t.ini?t.ini:h;D().val=null;guardar();render();return}
-    case 'copAS':{const rs=filas(),m=rs.filter(r=>r.mal).length;if(m&&!b.dataset.arm){b.dataset.arm=1;b.textContent=m+' fila(s) con horas mal: toque otra vez para copiar igual';return}
+    case 'copAS':{const rs=filas(),m=rs.filter(r=>r.mal).length,na=Object.keys(altos(rs)).length;if((m||na)&&!b.dataset.arm){b.dataset.arm=1;b.textContent=[m?m+' fila(s) con horas mal':'',na?na+' rendimiento(s) alto(s)':''].filter(Boolean).join(' y ')+': toque otra vez para copiar igual';return}
       const ok=await copiarTexto(tsvAS(rs));b.removeAttribute('data-arm');b.textContent='Copiar filas para AppSheet';toast(ok?rs.length+' filas copiadas: péguelas en la primera fila vacía de «Copia de Labor»':'No se pudo copiar');return}
-    case 'descAS':{const rs=filas(),m=rs.filter(r=>r.mal).length;if(m&&!b.dataset.arm){b.dataset.arm=1;b.textContent=m+' fila(s) con horas mal: toque otra vez para bajar igual';return}
+    case 'descAS':{const rs=filas(),m=rs.filter(r=>r.mal).length,na=Object.keys(altos(rs)).length;if((m||na)&&!b.dataset.arm){b.dataset.arm=1;b.textContent=[m?m+' fila(s) con horas mal':'',na?na+' rendimiento(s) alto(s)':''].filter(Boolean).join(' y ')+': toque otra vez para bajar igual';return}
       bajar('AppSheet_Labor_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csvAS(rs));render();return}
     case 'desc':bajar('Revision_labores_'+D().fecha+'_'+corto(D().lider||'lider').replace(/ /g,'_')+'.csv',csv(filas()));return
     case 'copiar':try{await navigator.clipboard.writeText(csv(filas()));toast('CSV copiado')}catch(x){toast('No se pudo copiar')}return;

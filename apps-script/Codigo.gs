@@ -20,6 +20,8 @@ const FUENTES = {
   semanas:   { id: '1559HvqmJpyuFxrnzQ5gQxRE0CC7AoQsUVSBOHbxsNl8', gid: 0 },
 };
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
+// Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
+const ALTO = { '250': 50, '125': 70 };
 // Columnas de «Copia de Labor» en su orden (sin las tres columnas semanales del final).
 const COLUMNAS_AS = ['uniqueid', 'Fecha', 'Valvula', 'Empleado', 'Cantidad Cosechado', 'Cantidad Empacado', 'Horas', 'Labor',
   'Rendimiento Cosecha', 'Rendimiento Empaque', 'Semana', 'Semana Ref', 'Observaciones', 'Hora Inicio', 'Hora Final', 'TimeStamp',
@@ -205,7 +207,8 @@ function onOpen() {
 }
 function menuActualizar() {
   const n = armarAppSheet_(SpreadsheetApp.getActive());
-  SpreadsheetApp.getActive().toast(n + ' fila(s) pendientes en la pestaña AppSheet');
+  SpreadsheetApp.getActive().toast(n + ' fila(s) pendientes en la pestaña AppSheet' +
+    (ultimoAviso_ ? '. ⚠ ' + ultimoAviso_ + ' fila(s) en naranja con rendimiento alto: revisar (la nota en Empleado dice cuánto).' : ''), 'Labores campo', 10);
 }
 /** Marca como «pasada» cada fila que está hoy en la pestaña AppSheet. Después ya no se listan ni se pueden cambiar desde las tablets. */
 function menuMarcar() {
@@ -231,6 +234,7 @@ function menuMarcar() {
   } finally { lock.releaseLock(); }
 }
 
+let ultimoAviso_ = 0;
 /** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
 function armarAppSheet_(ss) {
   const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
@@ -269,16 +273,29 @@ function armarAppSheet_(ss) {
   // Encabezado siempre al día; se borra lo anterior y se escribe lo pendiente.
   hA.getRange(1, 1, 1, COLUMNAS_AS.length).setValues([COLUMNAS_AS]).setFontWeight('bold');
   const nA = Math.max(hA.getLastRow() - 1, 0), anchoA = Math.max(hA.getLastColumn(), COLUMNAS_AS.length);
-  if (nA) hA.getRange(2, 1, nA, anchoA).clearContent().setBackground(null);
+  if (nA) hA.getRange(2, 1, nA, anchoA).clearContent().clearNote().setBackground(null);
   if (!filas.length) return 0;
   const n = filas.length, col = c => COLUMNAS_AS.indexOf(c) + 1;
+  // Rendimiento alto: suma por fecha + empleado + presentación (solo cosecha).
+  const g = {}, K = r => [Utilities.formatDate(r[col('Fecha') - 1], tz, 'yyyy-MM-dd'), r[col('Empleado') - 1], r[col('Presentacion') - 1]].join('|');
+  filas.forEach(r => { if (r[col('Labor') - 1] !== COSECHA || !r[col('Presentacion') - 1]) return;
+    const o = g[K(r)] = g[K(r)] || { q: 0, h: 0 }; o.q += num_(r[col('Cantidad Cosechado') - 1]); o.h += num_(r[col('Horas') - 1]); });
+  const alto = r => { const pr = String(r[col('Presentacion') - 1]), o = r[col('Labor') - 1] === COSECHA ? g[K(r)] : null;
+    return o && o.h && o.q / o.h > (ALTO[pr] || 1e9) ? o : null; };
   TEXTO_AS.forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('@'));
   hA.getRange(2, 1, n, COLUMNAS_AS.length).setValues(filas.map(r => r.map((x, j) => TEXTO_AS.includes(COLUMNAS_AS[j]) ? String(x) : x)));
   hA.getRange(2, col('Fecha'), n, 1).setNumberFormat('d/m/yyyy');
   hA.getRange(2, col('TimeStamp'), n, 1).setNumberFormat('dd/mm/yyyy hh:mm:ss');
   ['Horas', 'Rendimiento Cosecha', 'Cantidad Empacado'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('0.00'));
   ['Hora Inicio', 'Hora Final'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('hh:mm:ss'));
-  malas.forEach((m, i) => { if (m) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0'); });
+  hA.getRange(2, col('Empleado'), n, 1).setNotes(filas.map(r => { const o = alto(r);
+    return [o ? 'Rendimiento alto ' + r[col('Presentacion') - 1] + ' g este día: ' + Math.round(o.q / o.h) + ' clams/h (' + o.q + ' en ' + o.h + ' h). Normal hasta ' + ALTO[r[col('Presentacion') - 1]] + '.' : '']; }));
+  let altas = 0;
+  filas.forEach((r, i) => {
+    if (malas[i]) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0');
+    else if (alto(r)) { hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#ffe2b0'); altas++; }
+  });
+  ultimoAviso_ = altas;
   return n;
 }
 
