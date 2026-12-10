@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-09.7';
+const VERSION='2026-12-10.1';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -523,19 +523,44 @@ function dlgMover(p){
     dlg.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===v)));dlg.querySelector('#ok').disabled=!lb};
   dlg.innerHTML=`<h3>${esc(corto(p))}</h3>
    <div class="hora"><label for="hm">Hora del cambio</label><input id="hm" type="time" value="${horaDef()}"><span class="sub">Lo que hacía se cierra a esta hora y lo nuevo empieza a esta hora.</span></div>
-   <div class="row" style="margin-bottom:8px">${g&&!(t&&enGrupo(t))?`<button class="ok" data-go="grupo">Volver al grupo: ${esc(lab(g.lab).n)}${g.v?' '+esc(vC(g.v)):''}</button>`:''}<button class="warn" data-go="">Se fue / termina</button></div>
+   <div class="row" style="margin-bottom:8px">${g&&!(t&&enGrupo(t))?`<button class="ok" data-go="grupo">Volver al grupo: ${esc(lab(g.lab).n)}${g.v?' '+esc(vC(g.v)):''}</button>`:''}<button class="warn" data-go="">Se fue / termina</button><button id="swap">Me equivoqué de persona</button></div>
    ${labGrid(null)}
    <label>Válvula</label><div class="vgrid" style="max-height:18vh">${VALVULAS.map(x=>`<button data-v="${x.id}">${esc(x.c)}</button>`).join('')}</div>
    <label for="ob">Observación (opcional)</label><input id="ob" placeholder="ej. siembra con Sebas, permiso médico">
    <div class="row" style="margin-top:12px"><button id="x">Cancelar</button><button class="ok" id="ok">Mover</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;const ob=dlg.querySelector('#ob').value.trim();
     if(b.id==='x')return dlg.close();
+    if(b.id==='swap')return dlgPersona(p);
     if('go' in b.dataset){const hm=dlg.querySelector('#hm').value;dlg.close();return moverA(p,b.dataset.go,null,ob,hm)}
     if(b.dataset.lb)lb=b.dataset.lb;
     if(b.dataset.v)v=v===b.dataset.v?null:b.dataset.v;
     if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&min(hm)<=min(t.ini)){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
     draw()};
   draw();dlg.showModal();
+}
+
+/* Me equivoqué de persona: todo lo del día de p pasa a otra persona (entregas, camas, cambios). */
+function dlgPersona(p){
+  const d=D(),libres=S.personas.filter(x=>x.n!==p&&!d.equipo.includes(x.n));
+  const nT=d.tramos.filter(t=>t.p===p).length;
+  dlg.innerHTML=`<h3>Cambiar a ${esc(corto(p))}</h3><p class="sub">Elija la persona correcta. Todo lo anotado hoy a ${esc(p)} (${nT} tramo${nT===1?'':'s'}, con sus entregas y camas) pasa a ella, y ${esc(corto(p))} sale del equipo.</p>
+   <input id="bp" placeholder="Buscar nombre…" autocomplete="off">
+   <div class="check" style="max-height:40vh;overflow:auto;margin-top:8px">${libres.map(x=>`<label data-n="${esc(x.n)}"><input type="radio" name="np" value="${esc(x.n)}">${esc(x.n)}</label>`).join('')}</div>
+   <p id="pmsg" class="sub"></p>
+   <div class="row" style="margin-top:12px"><button id="x">Cancelar</button><button class="ok" id="ok" disabled>Cambiar</button></div>`;
+  const ok=dlg.querySelector('#ok');let sel=null;
+  dlg.querySelector('#bp').oninput=e=>{const q=e.target.value.trim().toUpperCase();for(const l of dlg.querySelectorAll('.check label'))l.hidden=!!q&&!l.dataset.n.includes(q)};
+  dlg.onchange=e=>{if(e.target.name==='np'){sel=e.target.value;ok.disabled=false;ok.textContent='Cambiar por '+corto(sel);delete ok.dataset.arm}};
+  dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;
+    if(b.id==='x')return dlg.close();
+    if(b.id==='ok'&&sel){
+      if(!ok.dataset.arm){ok.dataset.arm=1;ok.textContent='¿Seguro? '+corto(p)+' → '+corto(sel)+': toque otra vez';return}
+      for(const t of d.tramos)if(t.p===p)t.p=sel;
+      d.equipo=d.equipo.map(x=>x===p?sel:x);
+      guardar();dlg.close();render();toast(corto(p)+' cambiado por '+corto(sel));
+      enviarAvance().catch(()=>{})
+    }};
+  dlg.showModal();
 }
 
 /* ---- eventos ---- */
