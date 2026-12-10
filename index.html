@@ -120,7 +120,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-10.2';
+const VERSION='2026-12-10.3';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -214,8 +214,11 @@ function entrega(p,q){
   D().entregas.push({id:hex8(),t:t.id,q,ts:new Date().toISOString()});
   guardar();render();toast(corto(p)+' +'+q)
 }
+/* Tramo sin entregas ni camas: si se mueve a la misma hora en que empezó, se quita (la persona arranca directo en lo nuevo). */
+const vacio=t=>!t.camas.length&&!D().entregas.some(e=>e.t===t.id);
 function moverA(p,lb,v,obs,hx){
-  const h=hx||ahora(),t=abierto(p);if(t)t.fin=h<t.ini?t.ini:h;
+  const h=hx||ahora(),t=abierto(p);
+  if(t){if(min(h)<=min(t.ini)&&vacio(t))D().tramos=D().tramos.filter(x=>x!==t);else t.fin=h<t.ini?t.ini:h}
   if(lb==='grupo'){const g=D().val;if(g)abrirTramo(p,g.lab,g.v,g.pres,h)}
   else if(lb)abrirTramo(p,lb,v,conteo(lb)?(D().val?.pres||'250'):'',h);
   const n=abierto(p);if(n&&obs)n.obs=obs;
@@ -534,7 +537,7 @@ function dlgMover(p){
     if('go' in b.dataset){const hm=dlg.querySelector('#hm').value;dlg.close();return moverA(p,b.dataset.go,null,ob,hm)}
     if(b.dataset.lb)lb=b.dataset.lb;
     if(b.dataset.v)v=v===b.dataset.v?null:b.dataset.v;
-    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&min(hm)<=min(t.ini)){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
+    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&(min(hm)<min(t.ini)||(min(hm)===min(t.ini)&&!vacio(t)))){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
     draw()};
   draw();dlg.showModal();
 }
