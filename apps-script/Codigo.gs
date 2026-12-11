@@ -348,11 +348,6 @@ function hora_(s) {
 
 /* ---------- análisis de rendimientos (cosecha, clams/hora, 250 y 125 por separado) ---------- */
 
-/** Correr una vez desde el editor: deja el análisis actualizándose solo cada hora (pide permiso para activadores). */
-function activarAnalisisAutomatico() {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'analisisHorario').forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('analisisHorario').timeBased().everyHours(1).create();
-}
 function analisisHorario() {
   armarAnalisis_(SpreadsheetApp.openById('1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8'));
 }
