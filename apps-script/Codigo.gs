@@ -480,14 +480,19 @@ function armarAnalisis_(ss) {
       add(H, r.f + '|' + hh + '|' + r.pr, () => ({ f: r.f, hh, pr: r.pr, h: 0, q: 0 })).h += ov / 60 * k;
     }
   });
+  const cuentaE = {};
   const hE = ss.getSheetByName('Entregas'), nE = hE ? hE.getLastRow() - 1 : 0;
   if (nE > 0) hE.getRange(2, 1, nE, COLUMNAS_ENTREGAS.length).getValues().forEach(e => {
     const r = porId[String(e[1])]; if (!r || !esFecha_(e[3])) return;
     const hh = Number(Utilities.formatDate(e[3], tz, 'H')), mm = hh * 60 + Number(Utilities.formatDate(e[3], tz, 'mm'));
     const a = minDe(r.ini), b = minDe(r.fin);
-    if (a === null || b === null || mm < a - 5 || mm > b + 60) return;   // anotada fuera de su tramo (ej. pasada después): no sirve para la curva
+    const ok = !(a === null || b === null || mm < a - 5 || mm > b + 60);   // anotada fuera de su tramo (ej. pasada después): no sirve para la curva
+    const c = add(cuentaE, r.f, () => ({ si: 0, no: 0 })); ok ? c.si++ : c.no++;
+    if (!ok) return;
     add(H, r.f + '|' + hh + '|' + r.pr, () => ({ f: r.f, hh, pr: r.pr, h: 0, q: 0 })).q += num_(e[2]);
   });
+  // Días en que la mayoría de entregas se anotaron fuera de su tramo: sin curva por hora (las horas solas la bajarían).
+  Object.keys(H).forEach(k => { const c = cuentaE[H[k].f]; if (!c || c.no > c.si) delete H[k]; });
   escribir_(ss, 'R_Hora', ['Fecha', 'Hora', 'Presentación', 'Horas-persona', 'Clams', 'Clams/h'],
     Object.values(H).sort((a, b) => b.f.localeCompare(a.f) || a.hh - b.hh || a.pr.localeCompare(b.pr))
       .map(x => [x.f, ('0' + x.hh).slice(-2) + ':00', Number(x.pr), r1(x.h), x.q, rate(x.q, x.h)]));
