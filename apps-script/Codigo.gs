@@ -18,6 +18,9 @@ const FUENTES = {
   valvulas:  { id: '10ZXI0C0pj7VDYyaByn0d1jtfKnsBvvSTGfaqVX1OxOk', gid: null },
   // «Semana_espejo» (copia de la tabla Semana de AppSheet): Row ID, Semana, Año.
   semanas:   { id: '1559HvqmJpyuFxrnzQ5gQxRE0CC7AoQsUVSBOHbxsNl8', gid: 0 },
+  // Histórico de cosecha de AppSheet (exporte de «Copia de Labor» hasta el 7-dic-2026, pasado a Sheets).
+  // Para refrescarlo: importar un exporte nuevo en esa hoja (Archivo → Importar → Reemplazar hoja actual).
+  historico: { id: '1Y582p1vr5eedTiTw2X078Y8HymSSkpJLDOWldKjD5zM', gid: null },
 };
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
 // Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
@@ -203,6 +206,8 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Labores campo')
     .addItem('Actualizar pestaña AppSheet', 'menuActualizar')
     .addItem('Marcar como pasadas a AppSheet', 'menuMarcar')
+    .addSeparator()
+    .addItem('Actualizar análisis de rendimientos', 'menuAnalisis')
     .addToUi();
 }
 function menuActualizar() {
@@ -341,7 +346,190 @@ function hora_(s) {
   return ('0' + h).slice(-2) + ':' + m[2] + ':' + (m[3] || '00');
 }
 
+/* ---------- análisis de rendimientos (cosecha, clams/hora, 250 y 125 por separado) ---------- */
+
+/** Correr una vez desde el editor: deja el análisis actualizándose solo cada hora (pide permiso para activadores). */
+function activarAnalisisAutomatico() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'analisisHorario').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('analisisHorario').timeBased().everyHours(1).create();
+}
+function analisisHorario() {
+  armarAnalisis_(SpreadsheetApp.openById('1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8'));
+}
+
+function menuAnalisis() {
+  const ss = SpreadsheetApp.getActive();
+  const r = armarAnalisis_(ss);
+  PropertiesService.getScriptProperties().setProperty('ANALISIS', String(Date.now()));
+  ss.toast(r.registros + ' registros de cosecha (' + r.tablet + ' de tablets, ' + r.appsheet + ' de AppSheet). ' +
+    r.revisar + ' casos en R_Revisar.', 'Análisis actualizado', 10);
+}
+
+/** Registros de cosecha: tablets («Filas») + histórico de AppSheet. Un día de una persona que está en las tablets no se toma del histórico. */
+function registrosCosecha_(ss) {
+  const tz = ss.getSpreadsheetTimeZone(), iso = d => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  const fISO = v => {
+    if (esFecha_(v)) return iso(v);
+    const t = String(v || '').trim(); let m;
+    if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+    if ((m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+    return '';
+  };
+  // Nombres: de «Empleados final» solo nombre, apellido y cédula.
+  const nombres = {};
+  tabla_(FUENTES.empleados).forEach(r => {
+    const c = String(r['Cedula (ID)']).trim();
+    if (c) nombres[c] = (String(r['Nombre']) + ' ' + String(r['Apellido'])).replace(/\s+/g, ' ').trim().toUpperCase();
+  });
+  const valv = {};
+  tabla_(FUENTES.valvulas).forEach(r => { const id = String(r['Row ID']).trim(); if (id) valv[id] = String(r['Nombre']).trim().split(' -')[0].trim(); });
+
+  const out = [], tablet = new Set();
+  const hF = ss.getSheetByName('Filas'), nF = hF ? hF.getLastRow() - 1 : 0;
+  if (nF > 0) {
+    const C = {}; COLUMNAS_FILAS.forEach((c, i) => C[c] = i);
+    const val = hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues(), txt = hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getDisplayValues();
+    val.forEach((v, i) => {
+      const t = txt[i];
+      if (String(v[C['Labor']]) !== COSECHA) return;
+      const pr = String(t[C['Presentacion']]).trim(); if (pr !== '125' && pr !== '250') return;
+      const f = fISO(v[C['Fecha']]) || fISO(t[C['Fecha']]); if (!f) return;
+      const e = String(t[C['Empleado']]).trim(), q = num_(v[C['Cantidad Cosechado']]), h = num_(v[C['Horas']]);
+      if (!q && !h) return;
+      const vid = String(t[C['Valvula']]).trim();
+      out.push({ f, e, n: nombres[e] || String(t[C['Empleado_nombre']]) || e, v: vid, vn: valv[vid] || String(t[C['Valvula_nombre']]).split(' -')[0] || vid,
+        pr, q, h, lid: String(t[C['Lider']]).trim(), id: String(t[C['uniqueid']]), ini: hora_(t[C['Hora Inicio']]), fin: hora_(t[C['Hora Final']]), src: 'Tablet' });
+      tablet.add(f + '|' + e);
+    });
+  }
+  const nT = out.length;
+  tabla_(FUENTES.historico).forEach(r => {
+    if (String(r['Labor']).trim() !== COSECHA) return;
+    if (/subida app nueva/i.test(String(r['Observaciones'] || ''))) return;   // ya está en las tablets
+    const pr = String(r['Presentacion']).trim(); if (pr !== '125' && pr !== '250') return;
+    const f = fISO(r['Fecha']); if (!f) return;
+    const e = String(r['Empleado']).trim();
+    if (tablet.has(f + '|' + e)) return;
+    const q = num_(String(r['Cantidad Cosechado']).replace(/,/g, '')), h = num_(r['Horas']);
+    if (!q && !h) return;
+    const vid = String(r['Valvula']).trim();
+    out.push({ f, e, n: nombres[e] || e, v: vid, vn: valv[vid] || vid, pr, q, h, lid: '', id: '', ini: '', fin: '', src: 'AppSheet' });
+  });
+  return { regs: out, nT, nA: out.length - nT };
+}
+
+/** Semana sábado–viernes, como Semana Ref: {k:'2026-S50', desde, hasta}. */
+function semanaDe_(f) {
+  const p = f.split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2]), w = d.getDay();
+  d.setDate(d.getDate() + (w === 6 ? 2 : w === 0 ? 1 : 0));          // sábado y domingo → lunes
+  const lun = new Date(d); lun.setDate(d.getDate() - (d.getDay() - 1));
+  const de = new Date(lun); de.setDate(lun.getDate() - 2);
+  const ha = new Date(lun); ha.setDate(lun.getDate() + 4);
+  const s = x => x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2);
+  return { k: d.getFullYear() + '-S' + ('0' + weeknum_(d)).slice(-2), desde: s(de), hasta: s(ha) };
+}
+
+function armarAnalisis_(ss) {
+  const R = registrosCosecha_(ss), regs = R.regs, r1 = x => Math.round(x * 10) / 10, rate = (q, h) => h ? r1(q / h) : '';
+  const alto = (q, h, pr) => h > 0 && q / h > ALTO[pr];
+  const sem = {}; regs.forEach(r => { if (!sem[r.f]) sem[r.f] = semanaDe_(r.f); });
+  const add = (m, k, init) => m[k] || (m[k] = init());
+  const uniq = a => Array.from(new Set(a.filter(Boolean))).join(', ');
+
+  // R_Diario: persona + día + presentación
+  const D = {};
+  regs.forEach(r => { const o = add(D, r.f + '|' + r.e + '|' + r.pr, () => ({ f: r.f, e: r.e, n: r.n, pr: r.pr, q: 0, h: 0, lid: [], vn: [], src: r.src }));
+    o.q += r.q; o.h += r.h; o.lid.push(r.lid); o.vn.push(r.vn); });
+  const dias = Object.values(D).sort((a, b) => b.f.localeCompare(a.f) || a.n.localeCompare(b.n) || a.pr.localeCompare(b.pr));
+  escribir_(ss, 'R_Diario', ['Fecha', 'Semana', 'Persona', 'Cédula', 'Líder', 'Presentación', 'Horas', 'Clams', 'Clams/h', 'Alerta', 'Válvulas', 'Fuente'],
+    dias.map(o => [o.f, sem[o.f].k, o.n, o.e, uniq(o.lid), Number(o.pr), r1(o.h), o.q, rate(o.q, o.h), alto(o.q, o.h, o.pr) ? 'ALTO' : '', uniq(o.vn), o.src]));
+
+  // R_Semana: persona + semana + presentación, con puesto en la semana (solo quien tiene 4 h o más)
+  const W = {};
+  dias.forEach(o => { const s = sem[o.f], w = add(W, s.k + '|' + o.e + '|' + o.pr, () => ({ s, e: o.e, n: o.n, pr: o.pr, q: 0, h: 0, dias: 0, rs: [] }));
+    w.q += o.q; w.h += o.h; w.dias++; if (o.h >= 1) w.rs.push(o.q / o.h); });
+  const sems = Object.values(W);
+  const grupos = {}; sems.forEach(w => { if (w.h >= 4) add(grupos, w.s.k + '|' + w.pr, () => []).push(w); });
+  Object.values(grupos).forEach(g => { g.sort((a, b) => b.q / b.h - a.q / a.h); g.forEach((w, i) => { w.puesto = i + 1; w.de = g.length; }); });
+  sems.sort((a, b) => b.s.k.localeCompare(a.s.k) || a.pr.localeCompare(b.pr) || (a.puesto || 1e9) - (b.puesto || 1e9) || a.n.localeCompare(b.n));
+  escribir_(ss, 'R_Semana', ['Semana', 'Desde', 'Hasta', 'Persona', 'Cédula', 'Presentación', 'Días', 'Horas', 'Clams', 'Clams/h', 'Mejor día', 'Peor día', 'Puesto', 'De'],
+    sems.map(w => [w.s.k, w.s.desde, w.s.hasta, w.n, w.e, Number(w.pr), w.dias, r1(w.h), w.q, rate(w.q, w.h),
+      w.rs.length ? r1(Math.max.apply(null, w.rs)) : '', w.rs.length ? r1(Math.min.apply(null, w.rs)) : '', w.puesto || '', w.de || '']));
+
+  // R_Lider: líder + día + presentación (solo tablets: AppSheet no guarda el líder)
+  const L = {};
+  dias.forEach(o => { const lid = uniq(o.lid); if (!lid) return;
+    const l = add(L, o.f + '|' + lid + '|' + o.pr, () => ({ f: o.f, lid, pr: o.pr, q: 0, h: 0, p: new Set(), al: 0 }));
+    l.q += o.q; l.h += o.h; l.p.add(o.e); if (alto(o.q, o.h, o.pr)) l.al++; });
+  escribir_(ss, 'R_Lider', ['Fecha', 'Semana', 'Líder', 'Presentación', 'Personas', 'Horas', 'Clams', 'Clams/h', 'En alerta', '% en alerta'],
+    Object.values(L).sort((a, b) => b.f.localeCompare(a.f) || a.lid.localeCompare(b.lid) || a.pr.localeCompare(b.pr))
+      .map(l => [l.f, sem[l.f].k, l.lid, Number(l.pr), l.p.size, r1(l.h), l.q, rate(l.q, l.h), l.al, l.p.size ? Math.round(l.al / l.p.size * 100) : 0]));
+
+  // R_Valvula: válvula + día + presentación
+  const V = {};
+  regs.forEach(r => { const v = add(V, r.f + '|' + r.vn + '|' + r.pr, () => ({ f: r.f, vn: r.vn, pr: r.pr, q: 0, h: 0, p: new Set(), src: new Set() }));
+    v.q += r.q; v.h += r.h; v.p.add(r.e); v.src.add(r.src); });
+  escribir_(ss, 'R_Valvula', ['Fecha', 'Semana', 'Válvula', 'Presentación', 'Personas', 'Horas', 'Clams', 'Clams/h', 'Fuente'],
+    Object.values(V).sort((a, b) => b.f.localeCompare(a.f) || orden_(a.vn) - orden_(b.vn) || a.vn.localeCompare(b.vn) || a.pr.localeCompare(b.pr))
+      .map(v => [v.f, sem[v.f].k, v.vn, Number(v.pr), v.p.size, r1(v.h), v.q, rate(v.q, v.h), Array.from(v.src).join(', ')]));
+
+  // R_Hora: por franja horaria (solo tablets, que tienen horas y la hora de cada entrega)
+  const tz = ss.getSpreadsheetTimeZone(), minDe = s => { const m = String(s).match(/(\d+):(\d+)/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const H = {}, porId = {};
+  regs.forEach(r => {
+    if (r.src !== 'Tablet') return; porId[r.id] = r;
+    const a = minDe(r.ini), b = minDe(r.fin); if (a === null || b === null || b <= a) return;
+    const k = r.h / ((b - a) / 60);                       // descuenta desayuno/almuerzo en proporción
+    for (let hh = Math.floor(a / 60); hh * 60 < b; hh++) {
+      const ov = Math.min(b, hh * 60 + 60) - Math.max(a, hh * 60); if (ov <= 0) continue;
+      add(H, r.f + '|' + hh + '|' + r.pr, () => ({ f: r.f, hh, pr: r.pr, h: 0, q: 0 })).h += ov / 60 * k;
+    }
+  });
+  const hE = ss.getSheetByName('Entregas'), nE = hE ? hE.getLastRow() - 1 : 0;
+  if (nE > 0) hE.getRange(2, 1, nE, COLUMNAS_ENTREGAS.length).getValues().forEach(e => {
+    const r = porId[String(e[1])]; if (!r || !esFecha_(e[3])) return;
+    const hh = Number(Utilities.formatDate(e[3], tz, 'H'));
+    add(H, r.f + '|' + hh + '|' + r.pr, () => ({ f: r.f, hh, pr: r.pr, h: 0, q: 0 })).q += num_(e[2]);
+  });
+  escribir_(ss, 'R_Hora', ['Fecha', 'Hora', 'Presentación', 'Horas-persona', 'Clams', 'Clams/h'],
+    Object.values(H).sort((a, b) => b.f.localeCompare(a.f) || a.hh - b.hh || a.pr.localeCompare(b.pr))
+      .map(x => [x.f, ('0' + x.hh).slice(-2) + ':00', Number(x.pr), r1(x.h), x.q, rate(x.q, x.h)]));
+
+  // R_Revisar: últimos 60 días
+  const desde = Utilities.formatDate(new Date(Date.now() - 60 * 864e5), tz, 'yyyy-MM-dd'), rev = [];
+  dias.forEach(o => { if (o.f >= desde && alto(o.q, o.h, o.pr))
+    rev.push([o.f, o.n, uniq(o.lid), Number(o.pr), 'Rendimiento alto', r1(o.q / o.h) + ' clams/h (' + o.q + ' en ' + r1(o.h) + ' h); normal hasta ' + ALTO[o.pr], o.src]); });
+  regs.forEach(r => { if (r.f < desde) return;
+    if (r.q > 0 && !r.h) rev.push([r.f, r.n, r.lid, Number(r.pr), 'Clams con 0 horas', r.q + ' clams en ' + r.vn, r.src]);
+    if (r.ini && r.fin && minDe(r.fin) < minDe(r.ini)) rev.push([r.f, r.n, r.lid, Number(r.pr), 'Termina antes de empezar', r.ini + ' → ' + r.fin, r.src]); });
+  const PD = {}; dias.forEach(o => { const x = add(PD, o.f + '|' + o.e, () => ({ o, h: 0 })); x.h += o.h; });
+  Object.values(PD).forEach(x => { if (x.o.f >= desde && x.h > 11) rev.push([x.o.f, x.o.n, uniq(x.o.lid), '', 'Más de 11 horas en el día', r1(x.h) + ' h de cosecha', x.o.src]); });
+  rev.sort((a, b) => b[0].localeCompare(a[0]) || String(a[1]).localeCompare(String(b[1])));
+  escribir_(ss, 'R_Revisar', ['Fecha', 'Persona', 'Líder', 'Presentación', 'Qué revisar', 'Detalle', 'Fuente'], rev);
+
+  return { registros: regs.length, tablet: R.nT, appsheet: R.nA, revisar: rev.length };
+}
+
+/** Reescribe una pestaña de análisis completa, con filtro en el encabezado. */
+function escribir_(ss, nombre, cols, filas) {
+  let sh = ss.getSheetByName(nombre);
+  if (!sh) sh = ss.insertSheet(nombre);
+  const f0 = sh.getFilter(); if (f0) f0.remove();
+  sh.clearContents();
+  const n = filas.length + 1, need = Math.max(n, 2);
+  if (sh.getMaxRows() < need) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows());
+  if (sh.getMaxColumns() < cols.length) sh.insertColumnsAfter(sh.getMaxColumns(), cols.length - sh.getMaxColumns());
+  sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+  if (filas.length) {
+    ['Fecha', 'Desde', 'Hasta', 'Hora', 'Semana'].forEach(c => { const j = cols.indexOf(c); if (j >= 0) sh.getRange(2, j + 1, filas.length, 1).setNumberFormat('@'); });
+    sh.getRange(2, 1, filas.length, cols.length).setValues(filas);
+  }
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, n, cols.length).createFilter();
+}
+
 /* ---------- utilidades ---------- */
+function esFecha_(x) { return Object.prototype.toString.call(x) === '[object Date]' && !isNaN(x); }
 
 function revisarClave_(c) {
   const clave = PropertiesService.getScriptProperties().getProperty('CLAVE');
