@@ -488,7 +488,9 @@ function armarAnalisis_(ss) {
   const hE = ss.getSheetByName('Entregas'), nE = hE ? hE.getLastRow() - 1 : 0;
   if (nE > 0) hE.getRange(2, 1, nE, COLUMNAS_ENTREGAS.length).getValues().forEach(e => {
     const r = porId[String(e[1])]; if (!r || !esFecha_(e[3])) return;
-    const hh = Number(Utilities.formatDate(e[3], tz, 'H'));
+    const hh = Number(Utilities.formatDate(e[3], tz, 'H')), mm = hh * 60 + Number(Utilities.formatDate(e[3], tz, 'mm'));
+    const a = minDe(r.ini), b = minDe(r.fin);
+    if (a === null || b === null || mm < a - 5 || mm > b + 60) return;   // anotada fuera de su tramo (ej. pasada después): no sirve para la curva
     add(H, r.f + '|' + hh + '|' + r.pr, () => ({ f: r.f, hh, pr: r.pr, h: 0, q: 0 })).q += num_(e[2]);
   });
   escribir_(ss, 'R_Hora', ['Fecha', 'Hora', 'Presentación', 'Horas-persona', 'Clams', 'Clams/h'],
@@ -507,6 +509,34 @@ function armarAnalisis_(ss) {
   rev.sort((a, b) => b[0].localeCompare(a[0]) || String(a[1]).localeCompare(String(b[1])));
   escribir_(ss, 'R_Revisar', ['Fecha', 'Persona', 'Líder', 'Presentación', 'Qué revisar', 'Detalle', 'Fuente'], rev);
 
+  // Pestañas cortas para el tablero de gerencia (T_*)
+  const hoy = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), haceD = n => Utilities.formatDate(new Date(Date.now() - n * 864e5), tz, 'yyyy-MM-dd');
+  const TS = {};
+  dias.forEach(o => { const s = sem[o.f], t = add(TS, s.k + '|' + o.pr, () => ({ s, pr: o.pr, p: new Set(), h: 0, q: 0, al: 0 }));
+    t.p.add(o.e); t.h += o.h; t.q += o.q; if (alto(o.q, o.h, o.pr)) t.al++; });
+  escribir_(ss, 'T_Semanas', ['Semana', 'Desde', 'Hasta', 'Presentación', 'Personas', 'Horas', 'Clams', 'Clams/h', 'Días en alerta'],
+    Object.values(TS).sort((a, b) => a.s.k.localeCompare(b.s.k) || a.pr.localeCompare(b.pr))
+      .map(t => [t.s.k, t.s.desde, t.s.hasta, Number(t.pr), t.p.size, r1(t.h), t.q, rate(t.q, t.h), t.al]));
+  const ultimas = Array.from(new Set(sems.map(w => w.s.k))).sort().slice(-12), en12 = new Set(ultimas);
+  escribir_(ss, 'T_Personas', ['Semana', 'Persona', 'Presentación', 'Días', 'Horas', 'Clams', 'Clams/h', 'Puesto', 'De'],
+    sems.filter(w => en12.has(w.s.k) && w.h >= 1).sort((a, b) => a.s.k.localeCompare(b.s.k) || a.pr.localeCompare(b.pr) || (a.puesto || 1e9) - (b.puesto || 1e9))
+      .map(w => [w.s.k, w.n, Number(w.pr), w.dias, r1(w.h), w.q, rate(w.q, w.h), w.puesto || '', w.de || '']));
+  const d14 = haceD(14), TH = {};
+  Object.values(H).forEach(x => { if (x.f < d14) return; const t = add(TH, x.hh + '|' + x.pr, () => ({ hh: x.hh, pr: x.pr, d: new Set(), h: 0, q: 0 })); t.d.add(x.f); t.h += x.h; t.q += x.q; });
+  escribir_(ss, 'T_Hora', ['Hora', 'Presentación', 'Días', 'Horas-persona', 'Clams', 'Clams/h'],
+    Object.values(TH).filter(t => t.h >= 1).sort((a, b) => a.hh - b.hh || a.pr.localeCompare(b.pr))
+      .map(t => [('0' + t.hh).slice(-2) + ':00', Number(t.pr), t.d.size, r1(t.h), t.q, rate(t.q, t.h)]));
+  const d28 = haceD(28), TV = {};
+  Object.values(V).forEach(v => { if (v.f < d28) return; const t = add(TV, v.vn + '|' + v.pr, () => ({ vn: v.vn, pr: v.pr, p: new Set(), h: 0, q: 0 }));
+    v.p.forEach(x => t.p.add(x)); t.h += v.h; t.q += v.q; });
+  escribir_(ss, 'T_Valvulas', ['Válvula', 'Presentación', 'Personas', 'Horas', 'Clams', 'Clams/h'],
+    Object.values(TV).filter(t => t.h >= 2).sort((a, b) => orden_(a.vn) - orden_(b.vn) || a.vn.localeCompare(b.vn) || a.pr.localeCompare(b.pr))
+      .map(t => [t.vn, Number(t.pr), t.p.size, r1(t.h), t.q, rate(t.q, t.h)]));
+  escribir_(ss, 'T_Revisar', ['Fecha', 'Persona', 'Líder', 'Presentación', 'Qué revisar', 'Detalle', 'Fuente'], rev.filter(r => r[0] >= d14));
+  const ultimo = dias.length ? dias[0].f : '';
+  escribir_(ss, 'T_Info', ['Actualizado', 'Último día con datos', 'Registros tablets', 'Registros AppSheet', 'Umbral 250', 'Umbral 125'],
+    [[Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'), ultimo, R.nT, R.nA, ALTO['250'], ALTO['125']]]);
+
   return { registros: regs.length, tablet: R.nT, appsheet: R.nA, revisar: rev.length };
 }
 
@@ -521,7 +551,7 @@ function escribir_(ss, nombre, cols, filas) {
   if (sh.getMaxColumns() < cols.length) sh.insertColumnsAfter(sh.getMaxColumns(), cols.length - sh.getMaxColumns());
   sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
   if (filas.length) {
-    ['Fecha', 'Desde', 'Hasta', 'Hora', 'Semana'].forEach(c => { const j = cols.indexOf(c); if (j >= 0) sh.getRange(2, j + 1, filas.length, 1).setNumberFormat('@'); });
+    ['Fecha', 'Desde', 'Hasta', 'Hora', 'Semana', 'Actualizado', 'Último día con datos'].forEach(c => { const j = cols.indexOf(c); if (j >= 0) sh.getRange(2, j + 1, filas.length, 1).setNumberFormat('@'); });
     sh.getRange(2, 1, filas.length, cols.length).setValues(filas);
   }
   sh.setFrozenRows(1);
