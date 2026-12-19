@@ -79,7 +79,8 @@ function doPost(e) {
     if (body.accion !== 'enviar') throw new Error('acción desconocida');
     lock.waitLock(30000);
     const r = guardarDia_(body.dia);
-    try { armarAppSheet_(SpreadsheetApp.getActive()); } catch (x) { r.avisoAppSheet = String(x.message || x); }
+    // La pestaña «AppSheet» ya no se rehace con cada envío: solo con el menú «Actualizar pestaña AppSheet».
+    // Así lo que se copia es exactamente lo que después se marca como pasado.
     return json_(Object.assign({ ok: true }, r));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -213,6 +214,7 @@ function onOpen() {
 function menuActualizar() {
   const n = armarAppSheet_(SpreadsheetApp.getActive());
   SpreadsheetApp.getActive().toast(n + ' fila(s) pendientes en la pestaña AppSheet' +
+    (ultimasRojas_ ? '. ✖ ' + ultimasRojas_ + ' fila(s) en ROJO con horas mal: corregir antes de pegar' : '') +
     (ultimoAviso_ ? '. ⚠ ' + ultimoAviso_ + ' fila(s) en naranja con rendimiento alto: revisar (la nota en Empleado dice cuánto).' : ''), 'Labores campo', 10);
 }
 /** Marca como «pasada» cada fila que está hoy en la pestaña AppSheet. Después ya no se listan ni se pueden cambiar desde las tablets. */
@@ -239,7 +241,7 @@ function menuMarcar() {
   } finally { lock.releaseLock(); }
 }
 
-let ultimoAviso_ = 0;
+let ultimoAviso_ = 0, ultimasRojas_ = 0;
 /** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
 function armarAppSheet_(ss) {
   const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
@@ -300,7 +302,7 @@ function armarAppSheet_(ss) {
     if (malas[i]) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0');
     else if (alto(r)) { hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#ffe2b0'); altas++; }
   });
-  ultimoAviso_ = altas;
+  ultimoAviso_ = altas; ultimasRojas_ = malas.filter(Boolean).length;
   return n;
 }
 
