@@ -27,7 +27,9 @@ const FUENTES = {
 const DESTINO = { id: '1a1jQlzyKjNWfsTOvLQ0l6TDznBg1n2EyIiALXW7dA-0', hoja: 'Copia de Labor' };
 const RESULTADOS_ID = '1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8';
 const AVISAR_A = 'parango@calledfrut.co';
-const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'En rojo sin pasar', 'Rendimiento alto', 'Filas en Copia de Labor', 'Nota'];
+// Alertas de lo que se pasó: a Karen (revisa en AppSheet, sin acceso a las hojas), con copia a Pedro.
+const ALERTAS_A = 'asistenteproduccion@calledfrut.co', ALERTAS_CC = 'parango@calledfrut.co';
+const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'Con horas mal', 'Rendimiento alto', 'Filas en Copia de Labor', 'Nota'];
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
 // Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
 const ALTO = { '250': 50, '125': 70 };
@@ -261,7 +263,7 @@ function pendientesAS_(ss) {
   const txt = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getDisplayValues() : [];
   const C = {}; COLUMNAS_FILAS.forEach((c, i) => C[c] = i);
   let sem = {}; try { sem = semanas_(); } catch (x) {}
-  const ahora = new Date(), filas = [], malas = [], ids = [];
+  const ahora = new Date(), filas = [], malas = [], ids = [], info = [];
   val.forEach((v, i) => {
     if (String(v[C['Estado AppSheet']]) !== 'pendiente') return;
     const t = txt[i], f = v[C['Fecha']] instanceof Date ? v[C['Fecha']] : fecha_(t[C['Fecha']]);
@@ -286,8 +288,9 @@ function pendientesAS_(ss) {
     filas.push(COLUMNAS_AS.map(c => o[c] === undefined || o[c] === null ? '' : o[c]));
     malas.push((fin && ini && fin < ini) || ((q > 0 || camas) && h === 0));
     ids.push(String(t[C['uniqueid']]));
+    info.push({ nombre: t[C['Empleado_nombre']], valvula: t[C['Valvula_nombre']], labor: t[C['Labor_nombre']], lider: t[C['Lider']] });
   });
-  return { filas, malas, ids, tz };
+  return { filas, malas, ids, info, tz };
 }
 
 /** Rendimiento alto: suma por fecha + empleado + presentación (solo cosecha). Devuelve una función fila → {q,h} o null. */
@@ -377,8 +380,8 @@ function menuPasar() {
   const ui = SpreadsheetApp.getUi(), ss = SpreadsheetApp.getActive();
   const P = pendientesAS_(ss), rojas = P.malas.filter(Boolean).length;
   if (!P.filas.length) { ui.alert('No hay filas pendientes para pasar a AppSheet.'); return; }
-  if (ui.alert('Pasar a AppSheet', (P.filas.length - rojas) + ' fila(s) se agregan al final de «Copia de Labor»' +
-      (rojas ? ' (' + rojas + ' en rojo, con horas mal, se quedan pendientes)' : '') + '. ¿Seguir?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  if (ui.alert('Pasar a AppSheet', P.filas.length + ' fila(s) se agregan al final de «Copia de Labor»' +
+      (rojas ? ' (' + rojas + ' con horas mal: van con alerta a Karen)' : '') + '. ¿Seguir?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
   const r = pasarAppSheet_(ss, 'menú');
   ui.alert('Pasar a AppSheet', resumenPase_(r), ui.ButtonSet.OK);
 }
@@ -401,12 +404,14 @@ function resumenPase_(r) {
   if (r.error) return 'No se pasó nada: ' + r.error;
   return r.pasadas + ' fila(s) pasadas a «Copia de Labor»' + (r.rango ? ' (filas ' + r.rango + ')' : '') +
     (r.ya ? '. ' + r.ya + ' ya estaban allá y solo se marcaron' : '') +
-    (r.rojas ? '. ' + r.rojas + ' en rojo quedaron pendientes' : '') +
-    (r.altas ? '. ' + r.altas + ' con rendimiento alto (ver R_Revisar)' : '') + '.';
+    (r.rojas ? '. ' + r.rojas + ' con horas mal' : '') +
+    (r.altas ? '. ' + r.altas + ' con rendimiento alto' : '') +
+    (r.rojas || r.altas ? ' (alerta enviada a Karen)' : '') + '.';
 }
 
 /**
- * Agrega al final de «Copia de Labor» las filas pendientes que no están en rojo, y las marca como pasadas.
+ * Agrega al final de «Copia de Labor» todas las filas pendientes y las marca como pasadas.
+ * Las que tienen alerta (horas mal o rendimiento alto) van en un correo a Karen con copia a Pedro.
  * Busca cada columna por su nombre en el encabezado: si falta alguna, no escribe nada.
  * No repite un uniqueid que ya esté en la hoja. Deja registro en «Pases_AppSheet» y avisa por correo si algo falla o quedan filas en rojo.
  */
@@ -415,8 +420,7 @@ function pasarAppSheet_(ss, origen) {
   const r = { pasadas: 0, ya: 0, rojas: 0, altas: 0, rango: '', error: '' };
   try {
     const P = pendientesAS_(ss), tz = P.tz, alto = altoDe_(P.filas, tz);
-    const idx = [];
-    P.filas.forEach((f, i) => { if (P.malas[i]) r.rojas++; else idx.push(i); });
+    const idx = P.filas.map((f, i) => i), alertas = [];
     if (idx.length) {
       const dest = SpreadsheetApp.openById(DESTINO.id).getSheetByName(DESTINO.hoja);
       if (!dest) throw new Error('no se encontró la pestaña «' + DESTINO.hoja + '»');
@@ -451,26 +455,57 @@ function pasarAppSheet_(ss, origen) {
         const leido = dest.getRange(r0, colId, n, 1).getDisplayValues().map(x => String(x[0]));
         const esperado = nuevos.map(i => String(P.filas[i][COLUMNAS_AS.indexOf('uniqueid')]));
         if (leido.join('|') !== esperado.join('|')) throw new Error('al releer «' + DESTINO.hoja + '» los uniqueid no coinciden (filas ' + r0 + '–' + (r0 + n - 1) + '); revisar a mano');
-        nuevos.forEach(i => { pasadosIds.push(P.ids[i]); if (alto(P.filas[i])) r.altas++; });
+        nuevos.forEach((i, k) => {
+          pasadosIds.push(P.ids[i]);
+          const a = alto(P.filas[i]);
+          if (P.malas[i]) r.rojas++; if (a) r.altas++;
+          if (P.malas[i] || a) alertas.push({ i, fila: r0 + k, a });
+        });
         r.pasadas = n; r.rango = r0 + '–' + (r0 + n - 1);
       }
       r.ya = yaIds.length;
       marcarPasadas_(ss, pasadosIds.concat(yaIds), origen);
+      if (alertas.length) try { correoAlertas_(P, alertas, origen, tz); } catch (x) { r.error = 'pasaron bien, pero no se pudo enviar el correo de alertas: ' + (x.message || x); }
     }
     armarAppSheet_(ss);
   } catch (x) {
     r.error = String(x.message || x);
   } finally { lock.releaseLock(); }
   registrarPase_(ss, origen, r);
-  if (r.error || r.rojas) {
+  if (r.error) {
     try {
-      MailApp.sendEmail(AVISAR_A, (r.error ? 'Error' : 'Filas en rojo') + ' en el pase de labores a AppSheet',
+      MailApp.sendEmail(AVISAR_A, 'Error en el pase de labores a AppSheet',
         'Pase ' + origen + ' de ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm') + ':\n\n' + resumenPase_(r) +
-        (r.rojas ? '\n\nLas filas en rojo tienen horas mal (0 horas con cantidad, o fin antes del inicio). El líder las corrige en la tablet y pasan en el siguiente pase.' : '') +
         '\n\nHoja de resultados: https://docs.google.com/spreadsheets/d/' + RESULTADOS_ID + '/edit');
     } catch (x) {}
   }
   return r;
+}
+
+/** Correo a Karen (copia a Pedro) con las filas pasadas que tienen alerta. Sin enlaces a las hojas: todo va en el correo. */
+function correoAlertas_(P, alertas, origen, tz) {
+  const col = c => COLUMNAS_AS.indexOf(c), e = x => String(x === undefined || x === null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const hora = x => (x instanceof Date || esFecha_(x)) ? Utilities.formatDate(x, tz, 'HH:mm') : String(x || '').slice(0, 5);
+  const filas = alertas.map(({ i, a }) => {
+    const f = P.filas[i], inf = P.info[i], esC = f[col('Labor')] === COSECHA, esE = f[col('Labor')] === EMPAQUE;
+    const cant = esC ? f[col('Cantidad Cosechado')] + ' clams ' + f[col('Presentacion')] + ' g' : esE ? f[col('Cantidad Empacado')] + ' clams ' + f[col('Presentacion')] + ' g'
+      : (f[col('Camas')] ? 'camas ' + f[col('Camas')] : '');
+    const motivos = [];
+    if (P.malas[i]) motivos.push(num_(f[col('Horas')]) === 0 ? 'Horas mal: 0 horas con cantidad o camas' : 'Horas mal: termina antes de empezar');
+    if (a) motivos.push('Rendimiento alto: ' + Math.round(a.q / a.h) + ' clams/h en el día (' + a.q + ' en ' + a.h + ' h); normal hasta ' + ALTO[f[col('Presentacion')]]);
+    return [Utilities.formatDate(f[col('Fecha')], tz, 'd/M/yyyy'), inf.nombre || f[col('Empleado')], inf.labor, inf.valvula, hora(f[col('Hora Inicio')]) + '–' + hora(f[col('Hora Final')]),
+      f[col('Horas')], cant, motivos.join('. '), inf.lider, f[col('uniqueid')]];
+  });
+  const enc = ['Fecha', 'Persona', 'Labor', 'Válvula', 'Horario', 'Horas', 'Cantidad', 'Alerta', 'Líder', 'uniqueid'];
+  const td = 'style="border:1px solid #ccc;padding:4px 6px;font-size:13px;vertical-align:top"';
+  const html = '<p>Hola Karen,</p><p>En el pase ' + origen + ' de las labores de las tablets a AppSheet pasaron <b>' + alertas.length +
+    ' registro(s) con alerta</b>. Por favor revísalos en AppSheet y corrígelos si hace falta (se buscan por el uniqueid).</p>' +
+    '<table style="border-collapse:collapse"><tr>' + enc.map(h => '<th ' + td + '>' + h + '</th>').join('') + '</tr>' +
+    filas.map(r => '<tr>' + r.map(x => '<td ' + td + '>' + e(x) + '</td>').join('') + '</tr>').join('') + '</table>' +
+    '<p style="color:#666;font-size:12px">Horas mal: el registro tiene cantidad o camas con 0 horas, o la hora final es antes de la de inicio. ' +
+    'Rendimiento alto: la persona superó en el día ' + ALTO['250'] + ' clams/h en 250 g o ' + ALTO['125'] + ' clams/h en 125 g.</p>';
+  const texto = 'Registros con alerta pasados a AppSheet:\n\n' + filas.map(r => r.join(' | ')).join('\n');
+  MailApp.sendEmail({ to: ALERTAS_A, cc: ALERTAS_CC, subject: 'Labores con alerta pasadas a AppSheet (' + alertas.length + ')', body: texto, htmlBody: html });
 }
 
 function marcarPasadas_(ss, ids, origen) {
@@ -486,6 +521,7 @@ function marcarPasadas_(ss, ids, origen) {
 function registrarPase_(ss, origen, r) {
   try {
     const h = hoja_(ss, 'Pases_AppSheet', COLUMNAS_PASES);
+    h.getRange(1, 1, 1, COLUMNAS_PASES.length).setValues([COLUMNAS_PASES]);
     h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.altas, r.rango, r.error || '']);
   } catch (x) {}
 }
