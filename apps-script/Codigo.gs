@@ -22,6 +22,12 @@ const FUENTES = {
   // Para refrescarlo: importar un exporte nuevo en esa hoja (Archivo → Importar → Reemplazar hoja actual).
   historico: { id: '1Y582p1vr5eedTiTw2X078Y8HymSSkpJLDOWldKjD5zM', gid: null },
 };
+// Destino del pase automático: hoja viva de AppSheet «Producción 2026», pestaña «Copia de Labor».
+// Autorizado por Pedro Arango el 19-dic-2026 (excepción HARNESS §5 pedida a Tecnología y Gerencia).
+const DESTINO = { id: '1a1jQlzyKjNWfsTOvLQ0l6TDznBg1n2EyIiALXW7dA-0', hoja: 'Copia de Labor' };
+const RESULTADOS_ID = '1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8';
+const AVISAR_A = 'parango@calledfrut.co';
+const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'En rojo sin pasar', 'Rendimiento alto', 'Filas en Copia de Labor', 'Nota'];
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
 // Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
 const ALTO = { '250': 50, '125': 70 };
@@ -207,8 +213,11 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Labores campo')
     .addItem('Actualizar pestaña AppSheet', 'menuActualizar')
     .addItem('Marcar como pasadas a AppSheet', 'menuMarcar')
+    .addItem('Pasar a AppSheet ahora', 'menuPasar')
     .addSeparator()
     .addItem('Actualizar análisis de rendimientos', 'menuAnalisis')
+    .addSeparator()
+    .addItem('Activar pase automático (8 a. m. y 7 p. m., lun–sáb)', 'activarPaseAutomatico')
     .addToUi();
 }
 function menuActualizar() {
@@ -242,9 +251,9 @@ function menuMarcar() {
 }
 
 let ultimoAviso_ = 0, ultimasRojas_ = 0;
-/** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
-function armarAppSheet_(ss) {
-  const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS), hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
+/** Filas pendientes de «Filas» con las columnas de «Copia de Labor»: {filas, malas, ids (uniqueid en «Filas»)}. */
+function pendientesAS_(ss) {
+  const hF = hoja_(ss, 'Filas', COLUMNAS_FILAS);
   textoFilas_(hF);
   const tz = ss.getSpreadsheetTimeZone();
   const nF = hF.getLastRow() - 1;
@@ -252,7 +261,7 @@ function armarAppSheet_(ss) {
   const txt = nF > 0 ? hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getDisplayValues() : [];
   const C = {}; COLUMNAS_FILAS.forEach((c, i) => C[c] = i);
   let sem = {}; try { sem = semanas_(); } catch (x) {}
-  const ahora = new Date(), filas = [], malas = [];
+  const ahora = new Date(), filas = [], malas = [], ids = [];
   val.forEach((v, i) => {
     if (String(v[C['Estado AppSheet']]) !== 'pendiente') return;
     const t = txt[i], f = v[C['Fecha']] instanceof Date ? v[C['Fecha']] : fecha_(t[C['Fecha']]);
@@ -276,19 +285,32 @@ function armarAppSheet_(ss) {
     };
     filas.push(COLUMNAS_AS.map(c => o[c] === undefined || o[c] === null ? '' : o[c]));
     malas.push((fin && ini && fin < ini) || ((q > 0 || camas) && h === 0));
+    ids.push(String(t[C['uniqueid']]));
   });
+  return { filas, malas, ids, tz };
+}
+
+/** Rendimiento alto: suma por fecha + empleado + presentación (solo cosecha). Devuelve una función fila → {q,h} o null. */
+function altoDe_(filas, tz) {
+  const col = c => COLUMNAS_AS.indexOf(c);
+  const K = r => [Utilities.formatDate(r[col('Fecha')], tz, 'yyyy-MM-dd'), r[col('Empleado')], r[col('Presentacion')]].join('|'), g = {};
+  filas.forEach(r => { if (r[col('Labor')] !== COSECHA || !r[col('Presentacion')]) return;
+    const o = g[K(r)] = g[K(r)] || { q: 0, h: 0 }; o.q += num_(r[col('Cantidad Cosechado')]); o.h += num_(r[col('Horas')]); });
+  return r => { const pr = String(r[col('Presentacion')]), o = r[col('Labor')] === COSECHA ? g[K(r)] : null;
+    return o && o.h && o.q / o.h > (ALTO[pr] || 1e9) ? o : null; };
+}
+
+/** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
+function armarAppSheet_(ss) {
+  const hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
+  const P = pendientesAS_(ss), filas = P.filas, malas = P.malas, tz = P.tz;
   // Encabezado siempre al día; se borra lo anterior y se escribe lo pendiente.
   hA.getRange(1, 1, 1, COLUMNAS_AS.length).setValues([COLUMNAS_AS]).setFontWeight('bold');
   const nA = Math.max(hA.getLastRow() - 1, 0), anchoA = Math.max(hA.getLastColumn(), COLUMNAS_AS.length);
   if (nA) hA.getRange(2, 1, nA, anchoA).clearContent().clearNote().setBackground(null);
   if (!filas.length) return 0;
   const n = filas.length, col = c => COLUMNAS_AS.indexOf(c) + 1;
-  // Rendimiento alto: suma por fecha + empleado + presentación (solo cosecha).
-  const g = {}, K = r => [Utilities.formatDate(r[col('Fecha') - 1], tz, 'yyyy-MM-dd'), r[col('Empleado') - 1], r[col('Presentacion') - 1]].join('|');
-  filas.forEach(r => { if (r[col('Labor') - 1] !== COSECHA || !r[col('Presentacion') - 1]) return;
-    const o = g[K(r)] = g[K(r)] || { q: 0, h: 0 }; o.q += num_(r[col('Cantidad Cosechado') - 1]); o.h += num_(r[col('Horas') - 1]); });
-  const alto = r => { const pr = String(r[col('Presentacion') - 1]), o = r[col('Labor') - 1] === COSECHA ? g[K(r)] : null;
-    return o && o.h && o.q / o.h > (ALTO[pr] || 1e9) ? o : null; };
+  const alto = altoDe_(filas, tz);
   TEXTO_AS.forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('@'));
   hA.getRange(2, 1, n, COLUMNAS_AS.length).setValues(filas.map(r => r.map((x, j) => TEXTO_AS.includes(COLUMNAS_AS[j]) ? String(x) : x)));
   hA.getRange(2, col('Fecha'), n, 1).setNumberFormat('d/m/yyyy');
@@ -346,6 +368,126 @@ function hora_(s) {
   let h = Number(m[1]);
   if (m[4]) { const pm = m[4].toLowerCase() === 'p'; if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; }
   return ('0' + h).slice(-2) + ':' + m[2] + ':' + (m[3] || '00');
+}
+
+/* ---------- pase directo a «Copia de Labor» ---------- */
+
+/** Menú: pasa ahora, después de confirmar. */
+function menuPasar() {
+  const ui = SpreadsheetApp.getUi(), ss = SpreadsheetApp.getActive();
+  const P = pendientesAS_(ss), rojas = P.malas.filter(Boolean).length;
+  if (!P.filas.length) { ui.alert('No hay filas pendientes para pasar a AppSheet.'); return; }
+  if (ui.alert('Pasar a AppSheet', (P.filas.length - rojas) + ' fila(s) se agregan al final de «Copia de Labor»' +
+      (rojas ? ' (' + rojas + ' en rojo, con horas mal, se quedan pendientes)' : '') + '. ¿Seguir?', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const r = pasarAppSheet_(ss, 'menú');
+  ui.alert('Pasar a AppSheet', resumenPase_(r), ui.ButtonSet.OK);
+}
+
+/** Activador: lunes a sábado. */
+function paseAutomatico() {
+  const ss = SpreadsheetApp.openById(RESULTADOS_ID);
+  if (Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'u') === '7') return;   // domingo
+  pasarAppSheet_(ss, 'automático');
+}
+
+/** Correr una vez (menú o editor): deja el pase a las 8 a. m. y 7 p. m. Pide permiso para activadores y correo. */
+function activarPaseAutomatico() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'paseAutomatico').forEach(t => ScriptApp.deleteTrigger(t));
+  [8, 19].forEach(h => ScriptApp.newTrigger('paseAutomatico').timeBased().atHour(h).nearMinute(0).everyDays(1).inTimezone('America/Bogota').create());
+  try { SpreadsheetApp.getActive().toast('Pase automático activo: 8 a. m. y 7 p. m., lunes a sábado.', 'Labores campo', 8); } catch (x) {}
+}
+
+function resumenPase_(r) {
+  if (r.error) return 'No se pasó nada: ' + r.error;
+  return r.pasadas + ' fila(s) pasadas a «Copia de Labor»' + (r.rango ? ' (filas ' + r.rango + ')' : '') +
+    (r.ya ? '. ' + r.ya + ' ya estaban allá y solo se marcaron' : '') +
+    (r.rojas ? '. ' + r.rojas + ' en rojo quedaron pendientes' : '') +
+    (r.altas ? '. ' + r.altas + ' con rendimiento alto (ver R_Revisar)' : '') + '.';
+}
+
+/**
+ * Agrega al final de «Copia de Labor» las filas pendientes que no están en rojo, y las marca como pasadas.
+ * Busca cada columna por su nombre en el encabezado: si falta alguna, no escribe nada.
+ * No repite un uniqueid que ya esté en la hoja. Deja registro en «Pases_AppSheet» y avisa por correo si algo falla o quedan filas en rojo.
+ */
+function pasarAppSheet_(ss, origen) {
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  const r = { pasadas: 0, ya: 0, rojas: 0, altas: 0, rango: '', error: '' };
+  try {
+    const P = pendientesAS_(ss), tz = P.tz, alto = altoDe_(P.filas, tz);
+    const idx = [];
+    P.filas.forEach((f, i) => { if (P.malas[i]) r.rojas++; else idx.push(i); });
+    if (idx.length) {
+      const dest = SpreadsheetApp.openById(DESTINO.id).getSheetByName(DESTINO.hoja);
+      if (!dest) throw new Error('no se encontró la pestaña «' + DESTINO.hoja + '»');
+      const ancho = dest.getLastColumn(), enc = dest.getRange(1, 1, 1, ancho).getDisplayValues()[0].map(x => String(x).trim());
+      const pos = {}; enc.forEach((c, j) => { if (c && !(c in pos)) pos[c] = j + 1; });
+      const faltan = COLUMNAS_AS.filter(c => !(c in pos));
+      if (faltan.length) throw new Error('en «' + DESTINO.hoja + '» no están las columnas: ' + faltan.join(', '));
+      // Última fila con uniqueid (otras columnas pueden tener fórmulas hasta abajo).
+      const colId = pos['uniqueid'], maxF = dest.getMaxRows();
+      const colA = dest.getRange(1, colId, maxF, 1).getDisplayValues().map(x => String(x[0]).trim());
+      let ultima = colA.length; while (ultima > 1 && !colA[ultima - 1]) ultima--;
+      const existentes = new Set(colA.slice(1, ultima));
+      const nuevos = [], yaIds = [];
+      idx.forEach(i => { const u = String(P.filas[i][COLUMNAS_AS.indexOf('uniqueid')]); existentes.has(u) ? yaIds.push(P.ids[i]) : nuevos.push(i); });
+      const pasadosIds = [];
+      if (nuevos.length) {
+        const r0 = ultima + 1, n = nuevos.length;
+        if (r0 + n - 1 > maxF) dest.insertRowsAfter(maxF, r0 + n - 1 - maxF);
+        // Las filas destino deben estar vacías en las columnas que se escriben.
+        const cols = COLUMNAS_AS.map(c => pos[c]);
+        const ocupada = cols.some(c => dest.getRange(r0, c, n, 1).getDisplayValues().some(x => String(x[0]).trim() !== ''));
+        if (ocupada) throw new Error('las filas ' + r0 + ' a ' + (r0 + n - 1) + ' de «' + DESTINO.hoja + '» no están vacías');
+        const valor = (c, x) => TEXTO_AS.includes(c) ? String(x) : (c === 'Empleado' && /^\d+$/.test(String(x)) ? Number(x) : x);
+        // Se escribe por bloques de columnas seguidas, para no tocar columnas que no son nuestras.
+        const orden = COLUMNAS_AS.map((c, k) => ({ c, k, col: pos[c] })).sort((a, b) => a.col - b.col), bloques = [];
+        orden.forEach(o => { const b = bloques[bloques.length - 1]; if (b && o.col === b.col0 + b.items.length) b.items.push(o); else bloques.push({ col0: o.col, items: [o] }); });
+        bloques.forEach(b => {
+          b.items.forEach((o, j) => { if (TEXTO_AS.includes(o.c)) dest.getRange(r0, b.col0 + j, n, 1).setNumberFormat('@'); });
+          dest.getRange(r0, b.col0, n, b.items.length).setValues(nuevos.map(i => b.items.map(o => valor(o.c, P.filas[i][o.k]))));
+        });
+        SpreadsheetApp.flush();
+        const leido = dest.getRange(r0, colId, n, 1).getDisplayValues().map(x => String(x[0]));
+        const esperado = nuevos.map(i => String(P.filas[i][COLUMNAS_AS.indexOf('uniqueid')]));
+        if (leido.join('|') !== esperado.join('|')) throw new Error('al releer «' + DESTINO.hoja + '» los uniqueid no coinciden (filas ' + r0 + '–' + (r0 + n - 1) + '); revisar a mano');
+        nuevos.forEach(i => { pasadosIds.push(P.ids[i]); if (alto(P.filas[i])) r.altas++; });
+        r.pasadas = n; r.rango = r0 + '–' + (r0 + n - 1);
+      }
+      r.ya = yaIds.length;
+      marcarPasadas_(ss, pasadosIds.concat(yaIds), origen);
+    }
+    armarAppSheet_(ss);
+  } catch (x) {
+    r.error = String(x.message || x);
+  } finally { lock.releaseLock(); }
+  registrarPase_(ss, origen, r);
+  if (r.error || r.rojas) {
+    try {
+      MailApp.sendEmail(AVISAR_A, (r.error ? 'Error' : 'Filas en rojo') + ' en el pase de labores a AppSheet',
+        'Pase ' + origen + ' de ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm') + ':\n\n' + resumenPase_(r) +
+        (r.rojas ? '\n\nLas filas en rojo tienen horas mal (0 horas con cantidad, o fin antes del inicio). El líder las corrige en la tablet y pasan en el siguiente pase.' : '') +
+        '\n\nHoja de resultados: https://docs.google.com/spreadsheets/d/' + RESULTADOS_ID + '/edit');
+    } catch (x) {}
+  }
+  return r;
+}
+
+function marcarPasadas_(ss, ids, origen) {
+  if (!ids.length) return;
+  const hF = ss.getSheetByName('Filas'), nF = hF.getLastRow() - 1, set = new Set(ids);
+  const cEst = COLUMNAS_FILAS.indexOf('Estado AppSheet') + 1;
+  const est = hF.getRange(2, cEst, nF, 1).getValues(), id = hF.getRange(2, 1, nF, 1).getDisplayValues();
+  const marca = 'pasada ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm') + (origen === 'automático' ? ' auto' : '');
+  est.forEach((r, i) => { if (r[0] === 'pendiente' && set.has(String(id[i][0]))) r[0] = marca; });
+  hF.getRange(2, cEst, nF, 1).setValues(est);
+}
+
+function registrarPase_(ss, origen, r) {
+  try {
+    const h = hoja_(ss, 'Pases_AppSheet', COLUMNAS_PASES);
+    h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.altas, r.rango, r.error || '']);
+  } catch (x) {}
 }
 
 /* ---------- análisis de rendimientos (cosecha, clams/hora, 250 y 125 por separado) ---------- */
