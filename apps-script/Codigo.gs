@@ -29,7 +29,13 @@ const RESULTADOS_ID = '1mgnwormCvdSo9OjUmekx4BzB5WVCzwQ-pCEBb3WMyS8';
 const AVISAR_A = 'parango@calledfrut.co';
 // Alertas de lo que se pasó: a Karen (revisa en AppSheet, sin acceso a las hojas), con copia a Pedro.
 const ALERTAS_A = 'asistenteproduccion@calledfrut.co', ALERTAS_CC = 'parango@calledfrut.co';
-const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'Con horas mal', 'Rendimiento alto', 'Filas en Copia de Labor', 'Nota'];
+// Labores que llevan válvula: en el histórico de «Copia de Labor» (exporte del 2-dic) la tienen en ≥90 % de los registros
+// (Cosecha, Peinada, abonada granular, Poda, Desmalece, mantenimiento cubre suelo, peinada ampliacion, RALEO, Halando poda,
+// Botada de poda, FRAMBUESA DESOJANDO, aporcada), más Peinar y Podar (nueva, siempre por camas).
+const LABORES_CON_VALVULA = ['LR7I1ZUd5a4umFklm9cCs0', '5gAZdlgBGJYOWDu215HWlL', '4sutSSfCE8DeGTLIOldxSx', 'eJbFoSqC3RX4d7n3s8aVf6', 'iDHUvgz2Pk4AA64ef7bvL7', 'fZ5hVwEQZkVWlajvOqTSzm', 'GqafijdeYNSoVCyrtDrvT4', 'G1sGGWMBBJd5U0Az15IxWL', '8d546a69-3582-42a4-ab06-a1c36df06ec2', 'e5549a42-05ab-4892-986e-558ea29cb718', 'm7nIQ9NKHaQFk8xJLJL6nS', 'c9d5a0f7', 'uhUUT6usdWLJZekdwamjxb'];
+// Otras alertas del correo a Karen.
+const ALERTA = { horasDia: 11, rendBajo: 10, desde: '05:00', hasta: '19:00' };
+const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'Con horas mal', 'Con alerta', 'Filas en Copia de Labor', 'Nota'];
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
 // Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
 const ALTO = { '250': 50, '125': 70 };
@@ -226,7 +232,7 @@ function menuActualizar() {
   const n = armarAppSheet_(SpreadsheetApp.getActive());
   SpreadsheetApp.getActive().toast(n + ' fila(s) pendientes en la pestaña AppSheet' +
     (ultimasRojas_ ? '. ✖ ' + ultimasRojas_ + ' fila(s) en ROJO con horas mal: corregir antes de pegar' : '') +
-    (ultimoAviso_ ? '. ⚠ ' + ultimoAviso_ + ' fila(s) en naranja con rendimiento alto: revisar (la nota en Empleado dice cuánto).' : ''), 'Labores campo', 10);
+    (ultimoAviso_ ? '. ⚠ ' + ultimoAviso_ + ' fila(s) en naranja con alerta: la nota en Empleado dice por qué.' : ''), 'Labores campo', 10);
 }
 /** Marca como «pasada» cada fila que está hoy en la pestaña AppSheet. Después ya no se listan ni se pueden cambiar desde las tablets. */
 function menuMarcar() {
@@ -303,6 +309,50 @@ function altoDe_(filas, tz) {
     return o && o.h && o.q / o.h > (ALTO[pr] || 1e9) ? o : null; };
 }
 
+/**
+ * Motivos de alerta por fila (lista de textos; vacía = sin alerta). Se revisa por persona y día con las filas pendientes.
+ * Horas mal · rendimiento alto · rendimiento bajo · cosecha sin clams en el día · labor sin válvula · más de 11 h en el día ·
+ * horarios que se cruzan · la persona con dos líderes el mismo día · hora fuera de 5 a. m.–7 p. m. · sin empleado.
+ */
+function alertasDe_(P) {
+  const tz = P.tz, col = c => COLUMNAS_AS.indexOf(c), alto = altoDe_(P.filas, tz), M = P.filas.map(() => []);
+  const min = x => { const m = String(x || '').match(/^(\d{2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const r1 = x => Math.round(x * 10) / 10, grupos = {};
+  P.filas.forEach((f, i) => {
+    const lab = f[col('Labor')], h = num_(f[col('Horas')]), ini = min(f[col('Hora Inicio')]), fin = min(f[col('Hora Final')]);
+    if (P.malas[i]) M[i].push(h === 0 ? 'Horas mal: 0 horas con cantidad o camas' : 'Horas mal: termina antes de empezar');
+    const a = alto(f); if (a) M[i].push('Rendimiento alto: ' + Math.round(a.q / a.h) + ' clams/h en el día (' + a.q + ' en ' + r1(a.h) + ' h); normal hasta ' + ALTO[f[col('Presentacion')]]);
+    if (!String(f[col('Valvula')]).trim() && (LABORES_CON_VALVULA.includes(lab) || String(f[col('Camas')]).trim())) M[i].push('Sin válvula (esta labor normalmente la lleva)');
+    if (!String(f[col('Empleado')]).trim()) M[i].push('Sin empleado');
+    if ((ini !== null && ini < min(ALERTA.desde)) || (fin !== null && fin > min(ALERTA.hasta))) M[i].push('Hora fuera de ' + ALERTA.desde + '–' + ALERTA.hasta);
+    const k = Utilities.formatDate(f[col('Fecha')], tz, 'yyyy-MM-dd') + '|' + f[col('Empleado')];
+    (grupos[k] = grupos[k] || []).push(i);
+  });
+  Object.keys(grupos).forEach(k => {
+    if (!k.split('|')[1]) return;
+    const g = grupos[k], H = g.reduce((s, i) => s + num_(P.filas[i][col('Horas')]), 0);
+    const ultima = g.reduce((b, i) => (min(P.filas[i][col('Hora Final')]) || 0) >= (min(P.filas[b][col('Hora Final')]) || 0) ? i : b, g[0]);
+    if (H > ALERTA.horasDia) M[ultima].push('Día de ' + r1(H) + ' h (más de ' + ALERTA.horasDia + ')');
+    // Cosecha: horas sin clams en todo el día, o rendimiento muy bajo por presentación.
+    const cos = g.filter(i => P.filas[i][col('Labor')] === COSECHA);
+    const hC = cos.reduce((s, i) => s + num_(P.filas[i][col('Horas')]), 0), qC = cos.reduce((s, i) => s + num_(P.filas[i][col('Cantidad Cosechado')]), 0);
+    if (cos.length && hC > 0 && qC === 0) cos.forEach(i => M[i].push('Cosecha sin clams en todo el día (' + r1(hC) + ' h)'));
+    ['250', '125'].forEach(pr => {
+      const c = cos.filter(i => String(P.filas[i][col('Presentacion')]) === pr), hh = c.reduce((s, i) => s + num_(P.filas[i][col('Horas')]), 0),
+        qq = c.reduce((s, i) => s + num_(P.filas[i][col('Cantidad Cosechado')]), 0);
+      if (hh >= 1 && qq > 0 && qq / hh < ALERTA.rendBajo) c.forEach(i => M[i].push('Rendimiento bajo: ' + r1(qq / hh) + ' clams/h ' + pr + ' g en el día (' + qq + ' en ' + r1(hh) + ' h)'));
+    });
+    // Horarios que se cruzan.
+    const t = g.map(i => ({ i, a: min(P.filas[i][col('Hora Inicio')]), b: min(P.filas[i][col('Hora Final')]) })).filter(o => o.a !== null && o.b !== null && o.b > o.a).sort((x, y) => x.a - y.a);
+    for (let j = 1; j < t.length; j++) for (let m = 0; m < j; m++) if (t[j].a < t[m].b) {
+      [t[j], t[m]].forEach(o => { if (!M[o.i].some(x => x.startsWith('Horario se cruza'))) M[o.i].push('Horario se cruza con otro registro de la misma persona'); });
+    }
+    const lid = [...new Set(g.map(i => String(P.info[i].lider || '').trim()).filter(Boolean))];
+    if (lid.length > 1) g.forEach(i => M[i].push('Registrada por dos líderes el mismo día: ' + lid.join(' y ')));
+  });
+  return M;
+}
+
 /** Rehace la pestaña «AppSheet» con las filas pendientes de «Filas». Devuelve cuántas quedaron. */
 function armarAppSheet_(ss) {
   const hA = hoja_(ss, 'AppSheet', COLUMNAS_AS);
@@ -313,19 +363,18 @@ function armarAppSheet_(ss) {
   if (nA) hA.getRange(2, 1, nA, anchoA).clearContent().clearNote().setBackground(null);
   if (!filas.length) return 0;
   const n = filas.length, col = c => COLUMNAS_AS.indexOf(c) + 1;
-  const alto = altoDe_(filas, tz);
+  const M = alertasDe_(P);
   TEXTO_AS.forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('@'));
   hA.getRange(2, 1, n, COLUMNAS_AS.length).setValues(filas.map(r => r.map((x, j) => TEXTO_AS.includes(COLUMNAS_AS[j]) ? String(x) : x)));
   hA.getRange(2, col('Fecha'), n, 1).setNumberFormat('d/m/yyyy');
   hA.getRange(2, col('TimeStamp'), n, 1).setNumberFormat('dd/mm/yyyy hh:mm:ss');
   ['Horas', 'Rendimiento Cosecha', 'Cantidad Empacado'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('0.00'));
   ['Hora Inicio', 'Hora Final'].forEach(c => hA.getRange(2, col(c), n, 1).setNumberFormat('hh:mm:ss'));
-  hA.getRange(2, col('Empleado'), n, 1).setNotes(filas.map(r => { const o = alto(r);
-    return [o ? 'Rendimiento alto ' + r[col('Presentacion') - 1] + ' g este día: ' + Math.round(o.q / o.h) + ' clams/h (' + o.q + ' en ' + o.h + ' h). Normal hasta ' + ALTO[r[col('Presentacion') - 1]] + '.' : '']; }));
+  hA.getRange(2, col('Empleado'), n, 1).setNotes(M.map(m => [m.join('. ')]));
   let altas = 0;
   filas.forEach((r, i) => {
     if (malas[i]) hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#fde2e0');
-    else if (alto(r)) { hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#ffe2b0'); altas++; }
+    else if (M[i].length) { hA.getRange(i + 2, 1, 1, COLUMNAS_AS.length).setBackground('#ffe2b0'); altas++; }
   });
   ultimoAviso_ = altas; ultimasRojas_ = malas.filter(Boolean).length;
   return n;
@@ -405,21 +454,20 @@ function resumenPase_(r) {
   return r.pasadas + ' fila(s) pasadas a «Copia de Labor»' + (r.rango ? ' (filas ' + r.rango + ')' : '') +
     (r.ya ? '. ' + r.ya + ' ya estaban allá y solo se marcaron' : '') +
     (r.rojas ? '. ' + r.rojas + ' con horas mal' : '') +
-    (r.altas ? '. ' + r.altas + ' con rendimiento alto' : '') +
-    (r.rojas || r.altas ? ' (alerta enviada a Karen)' : '') + '.';
+    (r.alertas ? '. ' + r.alertas + ' con alerta (correo a Karen)' : '') + '.';
 }
 
 /**
  * Agrega al final de «Copia de Labor» todas las filas pendientes y las marca como pasadas.
- * Las que tienen alerta (horas mal o rendimiento alto) van en un correo a Karen con copia a Pedro.
+ * Las que tienen alerta (ver alertasDe_) van en un correo a Karen con copia a Pedro.
  * Busca cada columna por su nombre en el encabezado: si falta alguna, no escribe nada.
  * No repite un uniqueid que ya esté en la hoja. Deja registro en «Pases_AppSheet» y avisa por correo si algo falla o quedan filas en rojo.
  */
 function pasarAppSheet_(ss, origen) {
   const lock = LockService.getScriptLock(); lock.waitLock(60000);
-  const r = { pasadas: 0, ya: 0, rojas: 0, altas: 0, rango: '', error: '' };
+  const r = { pasadas: 0, ya: 0, rojas: 0, alertas: 0, rango: '', error: '' };
   try {
-    const P = pendientesAS_(ss), tz = P.tz, alto = altoDe_(P.filas, tz);
+    const P = pendientesAS_(ss), tz = P.tz, M = alertasDe_(P);
     const idx = P.filas.map((f, i) => i), alertas = [];
     if (idx.length) {
       const dest = SpreadsheetApp.openById(DESTINO.id).getSheetByName(DESTINO.hoja);
@@ -457,9 +505,8 @@ function pasarAppSheet_(ss, origen) {
         if (leido.join('|') !== esperado.join('|')) throw new Error('al releer «' + DESTINO.hoja + '» los uniqueid no coinciden (filas ' + r0 + '–' + (r0 + n - 1) + '); revisar a mano');
         nuevos.forEach((i, k) => {
           pasadosIds.push(P.ids[i]);
-          const a = alto(P.filas[i]);
-          if (P.malas[i]) r.rojas++; if (a) r.altas++;
-          if (P.malas[i] || a) alertas.push({ i, fila: r0 + k, a });
+          if (P.malas[i]) r.rojas++;
+          if (M[i].length) { r.alertas++; alertas.push({ i, motivos: M[i] }); }
         });
         r.pasadas = n; r.rango = r0 + '–' + (r0 + n - 1);
       }
@@ -486,13 +533,10 @@ function pasarAppSheet_(ss, origen) {
 function correoAlertas_(P, alertas, origen, tz) {
   const col = c => COLUMNAS_AS.indexOf(c), e = x => String(x === undefined || x === null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const hora = x => (x instanceof Date || esFecha_(x)) ? Utilities.formatDate(x, tz, 'HH:mm') : String(x || '').slice(0, 5);
-  const filas = alertas.map(({ i, a }) => {
+  const filas = alertas.map(({ i, motivos }) => {
     const f = P.filas[i], inf = P.info[i], esC = f[col('Labor')] === COSECHA, esE = f[col('Labor')] === EMPAQUE;
     const cant = esC ? f[col('Cantidad Cosechado')] + ' clams ' + f[col('Presentacion')] + ' g' : esE ? f[col('Cantidad Empacado')] + ' clams ' + f[col('Presentacion')] + ' g'
       : (f[col('Camas')] ? 'camas ' + f[col('Camas')] : '');
-    const motivos = [];
-    if (P.malas[i]) motivos.push(num_(f[col('Horas')]) === 0 ? 'Horas mal: 0 horas con cantidad o camas' : 'Horas mal: termina antes de empezar');
-    if (a) motivos.push('Rendimiento alto: ' + Math.round(a.q / a.h) + ' clams/h en el día (' + a.q + ' en ' + a.h + ' h); normal hasta ' + ALTO[f[col('Presentacion')]]);
     return [Utilities.formatDate(f[col('Fecha')], tz, 'd/M/yyyy'), inf.nombre || f[col('Empleado')], inf.labor, inf.valvula, hora(f[col('Hora Inicio')]) + '–' + hora(f[col('Hora Final')]),
       f[col('Horas')], cant, motivos.join('. '), inf.lider, f[col('uniqueid')]];
   });
@@ -502,8 +546,10 @@ function correoAlertas_(P, alertas, origen, tz) {
     ' registro(s) con alerta</b>. Por favor revísalos en AppSheet y corrígelos si hace falta (se buscan por el uniqueid).</p>' +
     '<table style="border-collapse:collapse"><tr>' + enc.map(h => '<th ' + td + '>' + h + '</th>').join('') + '</tr>' +
     filas.map(r => '<tr>' + r.map(x => '<td ' + td + '>' + e(x) + '</td>').join('') + '</tr>').join('') + '</table>' +
-    '<p style="color:#666;font-size:12px">Horas mal: el registro tiene cantidad o camas con 0 horas, o la hora final es antes de la de inicio. ' +
-    'Rendimiento alto: la persona superó en el día ' + ALTO['250'] + ' clams/h en 250 g o ' + ALTO['125'] + ' clams/h en 125 g.</p>';
+    '<p style="color:#666;font-size:12px">Qué revisa: horas mal (cantidad o camas con 0 horas, o fin antes del inicio); rendimiento alto (más de ' + ALTO['250'] +
+    ' clams/h en 250 g o ' + ALTO['125'] + ' en 125 g en el día) o bajo (menos de ' + ALERTA.rendBajo + '); cosecha sin clams en todo el día; ' +
+    'labor sin válvula cuando normalmente la lleva; más de ' + ALERTA.horasDia + ' h en el día; horarios que se cruzan; la misma persona con dos líderes; ' +
+    'horas fuera de ' + ALERTA.desde + '–' + ALERTA.hasta + '; registro sin empleado.</p>';
   const texto = 'Registros con alerta pasados a AppSheet:\n\n' + filas.map(r => r.join(' | ')).join('\n');
   MailApp.sendEmail({ to: ALERTAS_A, cc: ALERTAS_CC, subject: 'Labores con alerta pasadas a AppSheet (' + alertas.length + ')', body: texto, htmlBody: html });
 }
@@ -522,7 +568,7 @@ function registrarPase_(ss, origen, r) {
   try {
     const h = hoja_(ss, 'Pases_AppSheet', COLUMNAS_PASES);
     h.getRange(1, 1, 1, COLUMNAS_PASES.length).setValues([COLUMNAS_PASES]);
-    h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.altas, r.rango, r.error || '']);
+    h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.alertas, r.rango, r.error || '']);
   } catch (x) {}
 }
 
