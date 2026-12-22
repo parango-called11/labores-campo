@@ -80,6 +80,8 @@ th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertic
 th{font-size:13px;color:var(--mute)}
 td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td input[type=time]{min-height:40px;padding:4px;width:8.6em}
+.reloj{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}.reloj select{font-size:inherit;font-weight:inherit;min-height:40px;padding:2px 4px;width:auto}.reloj b{padding:0 1px}
+.hora .reloj{font-size:22px;font-weight:700}.hora{grid-template-columns:auto auto 1fr}td .reloj select{font-size:16px}
 .scroll{overflow-x:auto}
 .box{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
 .check{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px}
@@ -120,7 +122,7 @@ pre{white-space:pre;overflow:auto;max-height:260px;background:var(--bg);border:1
 <script>
 {
 const KEY='cf_labores_v1';
-const VERSION='2026-12-15.2';
+const VERSION='2026-12-22.1';
 const COSECHA='LR7I1ZUd5a4umFklm9cCs0',EMPAQUE='D4pnsMMepP4REmI_CSdRue';
 const conteo=id=>id===COSECHA||id===EMPAQUE;
 const LLENA={'250':27,'125':48};
@@ -136,6 +138,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const hex8=()=>Array.from(crypto.getRandomValues(new Uint8Array(4)),b=>b.toString(16).padStart(2,'0')).join('');
 const pad=n=>String(n).padStart(2,'0');
 const hoy=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+// Hora con a. m. / p. m. para mostrar: «13:30» → «1:30 p. m.».
+const hAP=h=>{const m=String(h||'').match(/^(\d{1,2}):(\d{2})/);if(!m)return h||'';const H=+m[1];return (H%12||12)+':'+m[2]+' '+(H<12?'a. m.':H===12?'m.':'p. m.')};
 const ahora=()=>{const d=new Date(),m=Math.round((d.getHours()*60+d.getMinutes())/5)*5;return pad(Math.floor(m/60))+':'+pad(m%60)};
 const min=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
 const vById=id=>VALVULAS.find(v=>v.id===id);
@@ -260,7 +264,7 @@ function vCampo(){
   const d=D(),g=d.val;
   const L=g?lab(g.lab):null,esC=g&&conteo(g.lab);
   const viejo=d.fecha!==hoy()?`<div class="viejo">La fecha del día es ${esc(d.fecha)}, no hoy. Si está pasando una planilla de ese día, revise la hora en cada cambio. <button id="aHoy" style="margin-left:8px">No, es hoy: cambiar a ${esc(hoy())}</button></div>`:'';
-  const head=viejo+(g?`<div class="valbar"><div class="grow"><span class="sub">${esc(L.n)} desde</span> <button class="ini" id="corrIni" title="Corregir hora de inicio">${esc(g.ini)} ✎</button><br><b class="v">${g.v?esc(vC(g.v)):esc(L.n)}</b> ${esC?`<span class="pill">${esc(g.pres)} g</span>${(()=>{const n=d.tramos.filter(t=>enGrupo(t)&&t.pres&&t.pres!==g.pres).length;return n?` <span class="pill" style="background:var(--amb)">${n} en ${g.pres==='250'?'125':'250'} g</span>`:''})()}`:g.v?`<span class="pill">${esc(L.n)}</span>`:''}</div>
+  const head=viejo+(g?`<div class="valbar"><div class="grow"><span class="sub">${esc(L.n)} desde</span> <button class="ini" id="corrIni" title="Corregir hora de inicio">${esc(hAP(g.ini))} ✎</button><br><b class="v">${g.v?esc(vC(g.v)):esc(L.n)}</b> ${esC?`<span class="pill">${esc(g.pres)} g</span>${(()=>{const n=d.tramos.filter(t=>enGrupo(t)&&t.pres&&t.pres!==g.pres).length;return n?` <span class="pill" style="background:var(--amb)">${n} en ${g.pres==='250'?'125':'250'} g</span>`:''})()}`:g.v?`<span class="pill">${esc(L.n)}</span>`:''}</div>
     ${esC?`<button id="repartir">Repartir 125 / 250</button><button id="pres">Todo el grupo a ${g.pres==='250'?'125':'250'}</button>`:''}<button class="ok big" id="cambiar">Cambiar de labor o válvula</button><button class="pri" id="cerrar">Cerrar</button></div>`
    :`<div class="valbar off"><div class="grow"><b class="v">Nada abierto</b><br><span class="sub">${d.equipo.length?'Abra la labor y la válvula para empezar.':'Primero marque el equipo en «Día y equipo».'}</span></div>
     <button class="ok big" id="abrir"${d.equipo.length?'':' disabled'}>Abrir labor y válvula</button></div>`);
@@ -269,7 +273,7 @@ function vCampo(){
     const clams=d.tramos.filter(x=>x.p===p&&conteo(x.lab)).reduce((a,x)=>a+suma(x),0);
     const body=!t?`<div class="sub">Sin labor abierta${clams?' · día '+clams+' clams':''}</div>`
       :conteo(t.lab)?cardCosecha(p,t,fuera):cardCamas(p,t);
-    const tag=fuera?`<div><span class="pill" style="background:var(--mute)">${esc(lab(t.lab).n)}${t.v?' · '+esc(vC(t.v)):''}</span> <span class="sub">desde ${esc(t.ini)}${t.obs?' · '+esc(t.obs):''}</span></div>`:'';
+    const tag=fuera?`<div><span class="pill" style="background:var(--mute)">${esc(lab(t.lab).n)}${t.v?' · '+esc(vC(t.v)):''}</span> <span class="sub">desde ${esc(hAP(t.ini))}${t.obs?' · '+esc(t.obs):''}</span></div>`:'';
     return `<div class="pc${fuera?' otra':''}"><div class="nm">${esc(corto(p))}<small>${esc(p)}</small></div>${tag}${body}
      <div class="row" style="gap:6px">${t&&!conteo(t.lab)
        ?`<button data-mov="${esc(p)}">Cambiar válvula o labor</button><button data-fin="${esc(p)}">Terminó</button>`
@@ -485,7 +489,7 @@ function dlgCerrar(cambiar){
    <div class="row" style="margin-top:14px"><button id="x">Cancelar</button><button class="pri" id="ok">Solo cerrar</button><button class="ok" id="sig">Cerrar y abrir otra labor o válvula</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;const h=dlg.querySelector('#hf').value||ahora();
     if(b.id==='x')return dlg.close();
-    if(min(h)<=min(g.ini)){dlg.querySelector('.sub').innerHTML='<span class="bad-t">La hora de fin debe ser después de la de inicio ('+esc(g.ini)+').</span>';return}
+    if(min(h)<=min(g.ini)){dlg.querySelector('.sub').innerHTML='<span class="bad-t">La hora de fin debe ser después de la de inicio ('+esc(hAP(g.ini))+').</span>';return}
     if(b.id==='ok'){dlg.close();cerrarGrupo(h);toast('Cerrada')}
     if(b.id==='sig'){dlg.close();const keep={...g};
       // Quien está en otra presentación que el grupo la conserva en la válvula nueva.
@@ -546,7 +550,7 @@ function dlgMover(p){
   const draw=()=>{dlg.querySelectorAll('[data-lb]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.lb===lb)));
     dlg.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===v)));
     dlg.querySelector('#ok').disabled=!lb||(t&&lb===t.lab&&(v===t.v||!v))};
-  dlg.innerHTML=`<h3>${esc(corto(p))}</h3>${t?`<p class="sub" style="margin-top:-4px">Ahora: ${esc(lab(t.lab).n)}${t.v?' en '+esc(vC(t.v)):''} desde ${esc(t.ini)}.${camasL?' Para seguir en la misma labor, solo elija la válvula nueva.':''}</p>`:''}${avisoCamas(t,p)}
+  dlg.innerHTML=`<h3>${esc(corto(p))}</h3>${t?`<p class="sub" style="margin-top:-4px">Ahora: ${esc(lab(t.lab).n)}${t.v?' en '+esc(vC(t.v)):''} desde ${esc(hAP(t.ini))}.${camasL?' Para seguir en la misma labor, solo elija la válvula nueva.':''}</p>`:''}${avisoCamas(t,p)}
    <div class="hora"><label for="hm">Hora del cambio</label><input id="hm" type="time" value="${horaDef()}"><span class="sub">Lo que hacía se cierra a esta hora y lo nuevo empieza a esta hora.</span></div>
    <div class="row" style="margin-bottom:8px">${g&&!(t&&enGrupo(t))?`<button class="ok" data-go="grupo">Volver al grupo: ${esc(lab(g.lab).n)}${g.v?' '+esc(vC(g.v)):''}</button>`:''}<button class="warn" data-go="">Se fue / termina</button><button id="swap">Me equivoqué de persona</button></div>
    ${labGrid(null)}
@@ -560,7 +564,7 @@ function dlgMover(p){
     if('go' in b.dataset){const hm=dlg.querySelector('#hm').value;dlg.close();return moverA(p,b.dataset.go,null,ob,hm)}
     if(b.dataset.lb)lb=b.dataset.lb;
     if(b.dataset.v)v=v===b.dataset.v?null:b.dataset.v;
-    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&(min(hm)<min(t.ini)||(min(hm)===min(t.ini)&&!vacio(t)))){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
+    if(b.id==='ok'&&lb){const hm=dlg.querySelector('#hm').value;if(t&&(min(hm)<min(t.ini)||(min(hm)===min(t.ini)&&!vacio(t)))){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(hAP(t.ini))+', cuando empezó lo que está haciendo.</span>';return}dlg.close();return moverA(p,lb,v,ob,hm)}
     draw()};
   draw();dlg.showModal();
 }
@@ -584,7 +588,7 @@ function dlgRepartir(){
     if(b.dataset.todos){ts.forEach(t=>nuevo[t.p]=b.dataset.todos);return draw()}
     if(b.id==='ok'){const h=dlg.querySelector('#hr').value,cambian=ts.filter(t=>nuevo[t.p]!==t.pres);
       const mal=cambian.find(t=>!h||min(h)<min(t.ini)||(min(h)===min(t.ini)&&!vacio(t)));
-      if(mal){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(mal.ini)+' ('+esc(corto(mal.p))+').</span>';return}
+      if(mal){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(hAP(mal.ini))+' ('+esc(corto(mal.p))+').</span>';return}
       for(const t of cambian){if(min(h)<=min(t.ini)&&vacio(t))t.pres=nuevo[t.p];else{t.fin=h;abrirTramo(t.p,t.lab,t.v,nuevo[t.p],h)}}
       dlg.close();guardar();render();toast(cambian.length+' cambiada'+(cambian.length>1?'s':'')+' de presentación a las '+h);enviarAvance().catch(()=>{})}};
   draw();dlg.showModal();
@@ -593,14 +597,14 @@ function dlgRepartir(){
 /* Terminó: cierra solo a esta persona, sin tocar el grupo. */
 function dlgTermina(p){
   const t=abierto(p);if(!t)return;
-  dlg.innerHTML=`<h3>${esc(corto(p))} terminó</h3><p class="sub">${esc(lab(t.lab).n)}${t.v?' en '+esc(vC(t.v)):''} desde ${esc(t.ini)}. El resto del grupo sigue igual.</p>${avisoCamas(t,p)}
+  dlg.innerHTML=`<h3>${esc(corto(p))} terminó</h3><p class="sub">${esc(lab(t.lab).n)}${t.v?' en '+esc(vC(t.v)):''} desde ${esc(hAP(t.ini))}. El resto del grupo sigue igual.</p>${avisoCamas(t,p)}
    <div class="hora"><label for="hf">Hora en que terminó</label><input id="hf" type="time" value="${horaDef()}"><span class="sub"></span></div>
    <div class="row" style="margin-top:12px"><button id="x">Cancelar</button><button class="ok" id="ok">Terminó</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;
     if(b.id==='x')return dlg.close();
     if(b.dataset.camas){dlg.close();return dlgCamas(b.dataset.camas)}
     if(b.id==='ok'){const h=dlg.querySelector('#hf').value;
-      if(!h||min(h)<=min(t.ini)){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(t.ini)+'.</span>';return}
+      if(!h||min(h)<=min(t.ini)){dlg.querySelector('.hora .sub').innerHTML='<span class="bad-t">Debe ser después de '+esc(hAP(t.ini))+'.</span>';return}
       dlg.close();moverA(p,'',null,'',h);toast(corto(p)+' terminó a las '+h);enviarAvance().catch(()=>{})}};
   dlg.showModal();
 }
@@ -687,7 +691,25 @@ document.addEventListener('input',e=>{
   if(e.target.id==='buscar')for(const l of document.querySelectorAll('.check label'))l.hidden=!!q&&!l.dataset.n.includes(q);
   if(e.target.id==='blab')for(const l of dlg.querySelectorAll('.lgrid button'))l.hidden=!!q&&!l.dataset.n.includes(q);
 });
-cargar();render();
+/* Selector de hora con a. m. / p. m. a la vista (el de Android en la tablet no lo dejaba ver ni elegir bien).
+   Cada <input type="time"> se vuelve oculto y se le ponen al lado dos listas: hora (6 a. m., 7 a. m., … 12 m., 1 p. m.) y minutos. */
+function reloj(inp){
+  if(inp.dataset.rel)return;inp.dataset.rel='1';
+  const v=String(inp.value||ahora()).slice(0,5),H=+v.slice(0,2),M=+v.slice(3,5),st=inp.getAttribute('style')||'';
+  const et=x=>(x%12||12)+' '+(x<12?'a. m.':x===12?'m.':'p. m.');
+  const hs=[];for(let x=4;x<=21;x++)hs.push(x);if(!hs.includes(H))hs.push(H),hs.sort((a,b)=>a-b);
+  const ms=[];for(let x=0;x<60;x+=5)ms.push(x);if(!ms.includes(M))ms.push(M),ms.sort((a,b)=>a-b);
+  const w=document.createElement('span');w.className='reloj';if(st)w.setAttribute('style',st);
+  w.innerHTML='<select aria-label="Hora">'+hs.map(x=>`<option value="${x}"${x===H?' selected':''}>${et(x)}</option>`).join('')+'</select><b>:</b>'+
+    '<select aria-label="Minutos">'+ms.map(x=>`<option value="${x}"${x===M?' selected':''}>${pad(x)}</option>`).join('')+'</select>';
+  inp.type='hidden';inp.value=v;inp.before(w);
+  const [sh,sm]=w.querySelectorAll('select');
+  const pon=()=>{const n=pad(+sh.value)+':'+pad(+sm.value);if(n===inp.value)return;inp.value=n;inp.dispatchEvent(new Event('change',{bubbles:true}))};
+  sh.onchange=sm.onchange=e=>{e.stopPropagation();pon()};
+}
+const relojes=r=>r.querySelectorAll?.('input[type=time]').forEach(reloj);
+new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.matches('input[type=time]'))reloj(n);else relojes(n)}}))).observe(document.documentElement,{childList:true,subtree:true});
+cargar();render();relojes(document);
 try{navigator.storage?.persist?.()}catch(e){}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 addEventListener('online',()=>enviar());
