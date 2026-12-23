@@ -34,8 +34,11 @@ const ALERTAS_A = 'asistenteproduccion@calledfrut.co', ALERTAS_CC = 'parango@cal
 // Botada de poda, FRAMBUESA DESOJANDO, aporcada), más Peinar y Podar (nueva, siempre por camas).
 const LABORES_CON_VALVULA = ['LR7I1ZUd5a4umFklm9cCs0', '5gAZdlgBGJYOWDu215HWlL', '4sutSSfCE8DeGTLIOldxSx', 'eJbFoSqC3RX4d7n3s8aVf6', 'iDHUvgz2Pk4AA64ef7bvL7', 'fZ5hVwEQZkVWlajvOqTSzm', 'GqafijdeYNSoVCyrtDrvT4', 'G1sGGWMBBJd5U0Az15IxWL', '8d546a69-3582-42a4-ab06-a1c36df06ec2', 'e5549a42-05ab-4892-986e-558ea29cb718', 'm7nIQ9NKHaQFk8xJLJL6nS', 'c9d5a0f7', 'uhUUT6usdWLJZekdwamjxb'];
 // Otras alertas del correo a Karen.
-const ALERTA = { horasDia: 11, rendBajo: 10, desde: '05:00', hasta: '19:00' };
-const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'Con horas mal', 'Con alerta', 'Filas en Copia de Labor', 'Nota'];
+const ALERTA = { horasDia: 11, rendBajo: 10, desde: '05:00', hasta: '19:00', faltaH: 1 };
+// Meta de horas por día (domingo=0), igual que en la app. Para «pocas horas» se usa la menor entre la meta y la mediana del día
+// (así un festivo o un día corto para todos no alerta a nadie).
+const META_DIA = { 0: 4, 1: 9.5, 2: 8.5, 3: 7.5, 4: 10, 5: 6.5, 6: 6.5 };
+const COLUMNAS_PASES = ['Hora', 'Origen', 'Pasadas', 'Ya estaban', 'Con horas mal', 'Con alerta', 'Filas en Copia de Labor', 'Nota', 'Pocas horas'];
 const COSECHA = 'LR7I1ZUd5a4umFklm9cCs0', EMPAQUE = 'D4pnsMMepP4REmI_CSdRue';
 // Rendimiento de cosecha (clams/hora por persona, día y presentación) por encima del cual se pide revisar.
 const ALTO = { '250': 50, '125': 70 };
@@ -454,7 +457,8 @@ function resumenPase_(r) {
   return r.pasadas + ' fila(s) pasadas a «Copia de Labor»' + (r.rango ? ' (filas ' + r.rango + ')' : '') +
     (r.ya ? '. ' + r.ya + ' ya estaban allá y solo se marcaron' : '') +
     (r.rojas ? '. ' + r.rojas + ' con horas mal' : '') +
-    (r.alertas ? '. ' + r.alertas + ' con alerta (correo a Karen)' : '') + '.';
+    (r.alertas ? '. ' + r.alertas + ' con alerta' : '') + (r.cortas ? '. ' + r.cortas + ' persona(s) con pocas horas hoy' : '') +
+    (r.alertas || r.cortas ? ' (correo a Karen)' : '') + '.';
 }
 
 /**
@@ -512,8 +516,10 @@ function pasarAppSheet_(ss, origen) {
       }
       r.ya = yaIds.length;
       marcarPasadas_(ss, pasadosIds.concat(yaIds), origen);
-      if (alertas.length) try { correoAlertas_(P, alertas, origen, tz); } catch (x) { r.error = 'pasaron bien, pero no se pudo enviar el correo de alertas: ' + (x.message || x); }
     }
+    const cortos = cortosHoy_(ss, tz, origen);
+    r.cortas = cortos.length;
+    if (alertas.length || cortos.length) try { correoAlertas_(P, alertas, origen, tz, cortos); } catch (x) { r.error = 'pasaron bien, pero no se pudo enviar el correo de alertas: ' + (x.message || x); }
     armarAppSheet_(ss);
   } catch (x) {
     r.error = String(x.message || x);
@@ -530,7 +536,35 @@ function pasarAppSheet_(ss, origen) {
 }
 
 /** Correo a Karen (copia a Pedro) con las filas pasadas que tienen alerta. Sin enlaces a las hojas: todo va en el correo. */
-function correoAlertas_(P, alertas, origen, tz) {
+/**
+ * Personas con pocas horas HOY (sumando todo lo que subieron las tablets, pasado o no). Solo en el pase automático de la noche,
+ * cuando el día ya cerró. Pocas = menos que (la menor entre la meta del día y la mediana de horas del día) − ALERTA.faltaH.
+ */
+function cortosHoy_(ss, tz, origen) {
+  if (origen !== 'automático' || Number(Utilities.formatDate(new Date(), tz, 'H')) < 18) return [];
+  const hF = ss.getSheetByName('Filas'), nF = hF.getLastRow() - 1; if (nF < 1) return [];
+  const C = {}; COLUMNAS_FILAS.forEach((c, i) => C[c] = i);
+  const val = hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getValues(), txt = hF.getRange(2, 1, nF, COLUMNAS_FILAS.length).getDisplayValues();
+  const hoy = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), P = {};
+  val.forEach((v, i) => {
+    const t = txt[i], f = v[C['Fecha']] instanceof Date || esFecha_(v[C['Fecha']]) ? v[C['Fecha']] : fecha_(t[C['Fecha']]);
+    if (!esFecha_(f) || Utilities.formatDate(f, tz, 'yyyy-MM-dd') !== hoy) return;
+    const e = String(t[C['Empleado']]).trim(); if (!e) return;
+    const o = P[e] = P[e] || { e, n: t[C['Empleado_nombre']], h: 0, lab: [], lid: [] };
+    o.h += num_(v[C['Horas']]);
+    const l = t[C['Labor_nombre']] + (t[C['Valvula_nombre']] ? ' ' + String(t[C['Valvula_nombre']]).split(' -')[0] : '') + ' ' + hora_(t[C['Hora Inicio']]).slice(0, 5) + '–' + hora_(t[C['Hora Final']]).slice(0, 5);
+    o.lab.push(l); if (t[C['Lider']] && !o.lid.includes(t[C['Lider']])) o.lid.push(t[C['Lider']]);
+  });
+  const ps = Object.values(P), hs = ps.map(o => o.h).filter(h => h > 0).sort((a, b) => a - b);
+  if (hs.length < 3) return [];
+  const med = hs[Math.floor(hs.length / 2)], meta = META_DIA[new Date(hoy + 'T12:00:00').getDay()], ref = Math.min(meta, med);
+  const out = ps.filter(o => o.h < ref - ALERTA.faltaH).sort((a, b) => a.h - b.h)
+    .map(o => ({ fecha: hoy, nombre: o.n || o.e, horas: Math.round(o.h * 100) / 100, ref, meta, med, lab: o.lab.sort((a, b) => a.slice(-11).localeCompare(b.slice(-11))).join('; '), lider: o.lid.join(', ') }));
+  return out;
+}
+
+function correoAlertas_(P, alertas, origen, tz, cortos) {
+  cortos = cortos || [];
   const col = c => COLUMNAS_AS.indexOf(c), e = x => String(x === undefined || x === null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const hora = x => (x instanceof Date || esFecha_(x)) ? Utilities.formatDate(x, tz, 'HH:mm') : String(x || '').slice(0, 5);
   const filas = alertas.map(({ i, motivos }) => {
@@ -542,16 +576,24 @@ function correoAlertas_(P, alertas, origen, tz) {
   });
   const enc = ['Fecha', 'Persona', 'Labor', 'Válvula', 'Horario', 'Horas', 'Cantidad', 'Alerta', 'Líder', 'uniqueid'];
   const td = 'style="border:1px solid #ccc;padding:4px 6px;font-size:13px;vertical-align:top"';
-  const html = '<p>Hola Karen,</p><p>En el pase ' + origen + ' de las labores de las tablets a AppSheet pasaron <b>' + alertas.length +
-    ' registro(s) con alerta</b>. Por favor revísalos en AppSheet y corrígelos si hace falta (se buscan por el uniqueid).</p>' +
-    '<table style="border-collapse:collapse"><tr>' + enc.map(h => '<th ' + td + '>' + h + '</th>').join('') + '</tr>' +
-    filas.map(r => '<tr>' + r.map(x => '<td ' + td + '>' + e(x) + '</td>').join('') + '</tr>').join('') + '</table>' +
+  const tabla = (enc, filas) => '<table style="border-collapse:collapse"><tr>' + enc.map(h => '<th ' + td + '>' + h + '</th>').join('') + '</tr>' +
+    filas.map(r => '<tr>' + r.map(x => '<td ' + td + '>' + e(x) + '</td>').join('') + '</tr>').join('') + '</table>';
+  const encC = ['Fecha', 'Persona', 'Horas en el día', 'Esperado', 'Lo registrado', 'Líder'];
+  const filasC = cortos.map(o => [o.fecha, o.nombre, o.horas, o.ref + ' h', o.lab, o.lider]);
+  const html = '<p>Hola Karen,</p>' +
+    (alertas.length ? '<p>En el pase ' + origen + ' de las labores de las tablets a AppSheet pasaron <b>' + alertas.length +
+    ' registro(s) con alerta</b>. Por favor revísalos en AppSheet y corrígelos si hace falta (se buscan por el uniqueid).</p>' + tabla(enc, filas) : '') +
+    (cortos.length ? '<p><b>' + cortos.length + ' persona(s) con pocas horas hoy</b> (más de ' + ALERTA.faltaH + ' h por debajo de lo esperado). ' +
+    'Puede ser un permiso o una salida temprana, o que al líder le faltó registrar una labor. Por favor confírmalo con el líder.</p>' + tabla(encC, filasC) +
+    '<p style="color:#666;font-size:12px">Esperado: la menor entre la meta del día (' + cortos[0].meta + ' h) y lo que trabajó la mayoría del equipo hoy (' + cortos[0].med + ' h).</p>' : '') +
     '<p style="color:#666;font-size:12px">Qué revisa: horas mal (cantidad o camas con 0 horas, o fin antes del inicio); rendimiento alto (más de ' + ALTO['250'] +
     ' clams/h en 250 g o ' + ALTO['125'] + ' en 125 g en el día) o bajo (menos de ' + ALERTA.rendBajo + '); cosecha sin clams en todo el día; ' +
     'labor sin válvula cuando normalmente la lleva; más de ' + ALERTA.horasDia + ' h en el día; horarios que se cruzan; la misma persona con dos líderes; ' +
     'horas fuera de ' + ALERTA.desde + '–' + ALERTA.hasta + '; registro sin empleado.</p>';
-  const texto = 'Registros con alerta pasados a AppSheet:\n\n' + filas.map(r => r.join(' | ')).join('\n');
-  MailApp.sendEmail({ to: ALERTAS_A, cc: ALERTAS_CC, subject: 'Labores con alerta pasadas a AppSheet (' + alertas.length + ')', body: texto, htmlBody: html });
+  const texto = (alertas.length ? 'Registros con alerta pasados a AppSheet:\n\n' + filas.map(r => r.join(' | ')).join('\n') + '\n\n' : '') +
+    (cortos.length ? 'Personas con pocas horas hoy (confirmar con el líder):\n\n' + filasC.map(r => r.join(' | ')).join('\n') : '');
+  const asunto = 'Labores con alerta pasadas a AppSheet (' + [alertas.length ? alertas.length + ' registros' : '', cortos.length ? cortos.length + ' con pocas horas' : ''].filter(Boolean).join(', ') + ')';
+  MailApp.sendEmail({ to: ALERTAS_A, cc: ALERTAS_CC, subject: asunto, body: texto, htmlBody: html });
 }
 
 function marcarPasadas_(ss, ids, origen) {
@@ -568,7 +610,7 @@ function registrarPase_(ss, origen, r) {
   try {
     const h = hoja_(ss, 'Pases_AppSheet', COLUMNAS_PASES);
     h.getRange(1, 1, 1, COLUMNAS_PASES.length).setValues([COLUMNAS_PASES]);
-    h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.alertas, r.rango, r.error || '']);
+    h.appendRow([new Date(), origen, r.pasadas, r.ya, r.rojas, r.alertas, r.rango, r.error || '', r.cortas || 0]);
   } catch (x) {}
 }
 
